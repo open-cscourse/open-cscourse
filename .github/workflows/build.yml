@@ -1,0 +1,98 @@
+name: build
+
+# 产物：一个全书 PDF，加上每个有幻灯片的节一个 pptx。
+# 每个 job 只做一件事并上传自己的中间产物，最后 bundle 把它们合成一个可下载的包。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TYPST_VERSION: "0.12.0"
+
+jobs:
+  prepare:
+    name: 列出有幻灯片的节
+    runs-on: ubuntu-latest
+    outputs:
+      sections: ${{ steps.list.outputs.sections }}
+      any: ${{ steps.list.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: |
+          s=$(python3 scripts/list_sections.py)
+          echo "sections=$s" >> "$GITHUB_OUTPUT"
+          if [ "$s" = "[]" ]; then echo "any=no" >> "$GITHUB_OUTPUT"; else echo "any=yes" >> "$GITHUB_OUTPUT"; fi
+          echo "$s"
+
+  book:
+    name: 全书 PDF
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 pandoc、中文字体与 typst
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends pandoc fonts-noto-cjk
+          curl -sSLo /tmp/typst.tar.xz "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-x86_64-unknown-linux-musl.tar.xz"
+          tar -xf /tmp/typst.tar.xz -C /tmp
+          sudo install /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
+          typst --version
+      - name: 编译
+        run: ./scripts/build_book.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: book
+          path: build/book.pdf
+          if-no-files-found: error
+
+  slides:
+    name: 幻灯片 ${{ matrix.sec.id }} ${{ matrix.sec.name }}
+    needs: prepare
+    if: needs.prepare.outputs.any == 'yes'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sec: ${{ fromJSON(needs.prepare.outputs.sections) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 pandoc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends pandoc
+      - name: 编译
+        run: ./scripts/build_slides.sh "${{ matrix.sec.id }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slides-${{ matrix.sec.id }}
+          path: build/slides/*.pptx
+          if-no-files-found: error
+
+  bundle:
+    name: 打包
+    needs: [book, slides]
+    if: always() && needs.book.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: book
+          path: out
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: slides-*
+          merge-multiple: true
+          path: out/slides
+      - name: 清单
+        run: find out -type f -printf '%s\t%p\n' | sort -k2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: open-cscourse
+          path: out
+          if-no-files-found: error

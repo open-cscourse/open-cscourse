@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Assemble every 小节's content.md into one markdown file for the whole book.
+Headings: 篇 #, 章 ##, 节 ###, 小节 ####, so a content.md (# 小节, ## 主题) is shifted down by 3."""
+import os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from structure import walk, ROOT
+CN = '一二三四五六七八九十'
+def shift(text, by=3):
+    out, fence = [], None
+    for line in text.split('\n'):
+        f = re.match(r'\s*(```+|~~~+)', line)
+        if f:
+            tok = f.group(1)
+            if fence is None: fence = tok
+            elif line.strip().startswith(fence): fence = None
+            out.append(line); continue
+        if fence is None and re.match(r'#{1,6} ', line): line = '#' * by + line
+        out.append(line)
+    return '\n'.join(out)
+o, part, chap, sec = [], None, None, None
+for pname, ci, cn, si, sn, ui, un, d in walk():
+    if pname != part: part = pname; o += [f'# 第{CN[len([x for x in o if x.startswith("# ")])]}篇　{pname}', '']
+    if (ci, cn) != chap: chap = (ci, cn); o += [f'## 第 {ci} 章　{cn}', '']
+    if (ci, si) != sec:
+        sec = (ci, si); o += [f'### {ci}.{si}　{sn}', '']
+        r = f'{ROOT}/{ci}-{cn}/{si}-{sn}/README.md'
+        if os.path.exists(r):
+            body = open(r, encoding='utf-8').read().split('\n')
+            intro = [l for l in body[1:] if l.strip() and not l.startswith(('#', '|'))]
+            if intro: o += [intro[0], '']
+    if ui is None: o += ['（本节的小节尚未划分。）', '']; continue
+    o += [f'#### {ci}.{si}.{ui}　{un}', '']
+    c = f'{ROOT}/{d}/content.md'
+    if os.path.exists(c):
+        t = open(c, encoding='utf-8').read()
+        t = re.sub(r'\A#\s+.*\n', '', t)        # drop the 小节 title, the heading above replaces it
+        o += [shift(t).strip(), '']
+    else: o += ['（本小节正文待写。）', '']
+os.makedirs(f'{ROOT}/build', exist_ok=True)
+open(f'{ROOT}/build/book.md', 'w', encoding='utf-8').write('\n'.join(o) + '\n')
+print(f'{ROOT}/build/book.md', sum(1 for x in o if x.startswith('#### ')), '个小节')
