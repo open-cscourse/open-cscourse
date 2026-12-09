@@ -1,0 +1,66 @@
+# 数据流与可重构加速器
+
+本小节的三个主题都是团队审定的**压缩**处理：只给结论骨架与关键数字，不展开推导、不配例子。它们之间有一条共同的线索——如果承认「搬数据比算数据贵」（小节 1「数据搬运主导的能耗」），那么最彻底的做法不是把算子一个个写快，而是**让数据根本不回到片外**：把整张计算图静态地铺在芯片上，让中间结果沿着片上连线从一个计算单元直接流进下一个。本小节先讲这条路线的硬件与执行模型（可重构数据流），再讲怎么用一种语言描述并搜索这类空间架构（建模与设计空间探索），最后看跳出「稠密张量 + 数字乘加」这一框架的几种新范式（脉冲、超维、三值与近存储训练）。
+
+## 可重构数据流架构与流式执行（Reconfigurable dataflow and streaming execution，前沿）
+
+一个神经网络本来就是一张**数据流图**（dataflow graph），而 GPU 上的执行模型却是「一个算子一次核函数调用、中间结果落回显存」。**可重构数据流架构**（reconfigurable dataflow architecture，RDA）直接按图的样子造硬件：芯片上铺一张由三类单元交织而成的网格——**模式计算单元**（pattern compute unit，PCU，内部是脉动式与 SIMD 混合的小阵列，SambaNova SN40L 上一个 PCU 做 $16 \times 8$ 的 bf16 运算）、**模式存储单元**（pattern memory unit，PMU，约 0.5 MB 的片上缓冲，附带很强的地址生成能力）、以及把二者连起来的**网格交换机**（mesh switch）；边缘上是**地址生成与合并单元**（address generator and coalescing unit，AGCU），作为通往片外存储与 I/O 的唯一门户。这套结构源自 Plasticine（Prabhakar、Zhang 等，ISCA 2017）。编译器把计算图里的 GEMM 与并行模式（map、zip、reduce、gather、scatter 等可组合原语）**静态映射**到具体的 PCU 与 PMU 上并完成布局布线，于是运行时**没有指令**：没有取指译码开销，也没有顺序指令流带来的同步点，单元之间用令牌（token）握手推进，因此不需要基于锁的同步。SN40L 的规模是 1040 个 PCU/PMU、520 MB 片上 SRAM、64 GB HBM 再加 1.5 TB DDR，课件给出的峰值是 638 TFLOP/s（bf16）。**存疑**：同一份 CS149 课件在数据中心映射一页由表格推算出的每插槽算力约 1593 TFLOP/s，与 638 TFLOP/s 相差约 2.5 倍且未作解释，引用这个数字时要注意口径。谱系的另一端是超低功耗的**粗粒度可重构阵列**（coarse-grained reconfigurable array，CGRA）：TRANSPIRE 在 $4 \times 2$ 的异构处理单元阵列上同样采用静态映射，但为了把 IEEE-754 单精度换成**小浮点**（small float）格式而引入了两项改动——编译器要支持多周期操作（把一个多周期节点拆成若干哑节点、把该 PE 锁定若干拍再立即释放），以及用裁剪过的 mini 小浮点单元做 SIMD（2 路 binary16alt 或 4 路 binary8，只保留截断一种舍入模式与 7 种运算，面积从 81306 μm² 降到 3335 μm²，只占单个 PE 的 13%）；在近传感与嵌入式机器学习核函数上相对同样配小浮点单元的 RISC-V 核取得最多 10.06 倍性能、12.91 倍能耗优势，峰值能效 224 MOPS/mW。
+
+RDA 的编程模型叫**元流水线**（metapipelining），即「流水线的流水线」：把一层循环体内的各个阶段切成流水级，阶段之间用**双缓冲**（double buffer）相连，于是不同循环迭代的执行可以重叠，而且各阶段执行时间不均衡也不要紧——慢的那一级决定节拍，别的级自动等。程序写出来就是嵌套的 `METAPIPE`：外层按 $M$ 方向的瓦片切分、内层按 $N$ 方向切分，里面是 `LOAD_TILE` / `MAT_MUL` / `BUFFER` / `STORE_TILE`，每条语句对应一个 PMU 或 PCU，整段代码就是芯片上的一条物理流水线。它与瓦片化配合得很好，缓冲区还能顺手改变访问顺序（例如转置），而且**在算子融合做不到的地方元流水线仍然可用**。效果最清楚的例子是注意力：按核函数模型执行时 $N \times N$ 的中间矩阵必须被物化（materialize）并反复读写，FlashAttention 之所以有效就是靠改写算法（重排运算、用运行和与重缩放代替朴素的行归约）避免物化；而在**流式执行模型**（streaming execution model）下，算子之间换成 FIFO，一个瓦片算完就流进下一级，于是**不改算法、不加额外计算就白得了融合**——只是中间那个 FIFO 的深度仍与序列长度同阶，要消掉它还得用 FlashAttention 的那套重排。更进一步，流式执行还能把不同输出瓦片的计算重叠起来（核函数模型下做不到），并且不需要人手写融合核。在整网尺度上，Llama 3.1 8B 在 TensorRT-LLM 下一个解码器层要拆成约十个核函数，而 RDU 把**整个解码器融合成一个核函数**，每词元的核函数调用数从 GPU 上的约 800 次降到 3 次（约 100 倍），省掉的是 GB 量级的片外中间结果流量——这背后的前提正是 520 MB 对 H100 约 100 MB 的 5 倍片上 SRAM 优势。把这些性质整理成一张「理想 AI 加速器」的评分表，就得到对比两类架构的标准：
+
+| 特征 | 为什么要它 | 英伟达 GPU | 数据流架构 |
+|---|---|---|---|
+| 瓦片张量（$16\times16$、$32\times32$ 等） | GEMM 峰值算力，低指令开销 | 有（张量核心） | 有（PCU） |
+| 异步计算 | 计算与访存重叠 | 有（`mma_async`） | 有（无指令、极端异步） |
+| 异步访存 | 计算与访存重叠 | 有（TMA + TMEM） | 有（PMU/AGCU） |
+| 异步片间通信 | 计算、访存、通信三者重叠 | 待定 | 有（全归约与权值加载、计算完全重叠） |
+| 计算单元到计算单元直连 | 融合与流水，流式数据流 | 存疑（线程块簇算部分满足） | 有（这是其定义性特征） |
+
+可以看出两类架构正在从两头向同一个目标靠：GPU 靠不断增加异步机制（代价是编程复杂到需要 ThunderKittens 这类 DSL 来管，见小节 3 与「GPU 体系结构与编程」），数据流架构靠把异步做成硬件的默认行为、代价是把全部复杂度压给编译器。层融合与异构卸载的编译器视角见「AI 编译器／层融合与异构卸载」，把整网压成一个核函数在 GPU 上的对应技术见「AI 编译器／核函数超优化与巨型核函数」；数据流的分类（权重驻留／输出驻留／输入驻留）与循环嵌套描述法见小节 1「加速器的数据流与数据重用」，脉动阵列本身见小节 2。
+
+## 空间架构建模与设计空间探索（Spatial architecture modeling and design space exploration，前沿）
+
+要为一个算子族设计空间架构，第一个问题是用什么语言描述它。Verilog/Chisel 门槛太高，高层次综合（high-level synthesis，HLS，如 Vivado HLS、Intel OpenCL）是带 pragma 的受限 C、性能与易用性都打折。**Spatial** 的做法是只暴露面向性能的两个维度——并行性与局部性——其余交给编译器：存储用**带类型的模板**显式声明（`DRAM`、`SRAM`、`Reg`、`FIFO`、`LineBuffer`、`ShiftReg`、`StreamIn`/`StreamOut`），层次间搬移显式写出（`buffer load image(i, j::j+C)` 稠密、`buffer gather image(a, 10)` 稀疏）；控制用**控制模板**（`Accel { }` 阻塞、`Accel(*) { }` 非阻塞，循环嵌套与 `FSM` 任意组合，控制信号隐式生成）；所有设计参数都写在代码里并对编译器可见（并行因子 `par P`、瓦片/缓冲尺寸、调度方式），而存储的分组（banking）与多缓冲由编译器自动推断。关键抽象是**控制器**（controller）：Spatial 里每个循环都是一个控制器，只含基本节点（算术、选择、访存）的叫内层控制器（其本身就是一条数据通路），含其他控制器的叫外层控制器。一个控制器的执行周期数服从流水线的标准关系 $T = II \cdot (\mathrm{iters} - 1) + L$，其中**启动间隔**（initiation interval，$II$）对内层控制器等于数据流图中最长环的长度、**延迟** $L$ 等于从循环变量到最终节点的最长路径（课件只给了符号表，公式本身是图片）；外层控制器的「有效 $II$」与「有效 $L$」则取决于它的**调度**，有四种：Sequential（子控制器不重叠）、Pipelined（粗粒度重叠）、Stream（数据驱动）、Fork-Join（全部并行）。这给出了一个极实用的性能调试方法：编译器自动生成带源码行号的控制器树，综合前就能报出静态的 $II$ 与 $L$，运行后把实测的 $T$ 与迭代次数叠加上去，于是瓶颈一眼可见——顺序调度下父控制器的有效 $II \approx \sum_i T_i$，流水调度下变成 $\approx \max_i T_i$。一个内积加速器的调参轨迹很能说明问题：基线（顺序、内外并行度皆为 1）14912 周期，仅把外层改成流水降到 9557，内层并行度 2 降到 4821（瓶颈级变快），并行度 4 只降到 4532（内层已不再是瓶颈，白费逻辑资源），外层并行度 2 用上更多 DMA 通道继续获益，到 4 则因 DRAM 带宽不足而完全无效；最终最优点比基线快约 7 倍，代价是逻辑约 6 倍、存储约 4 倍。把这些参数全部展开做**设计空间探索**（design space exploration，DSE），一个高斯判别分析核的空间能横跨四个数量级的周期数，而大量设计点是非法的（资源超限）或被 Pareto 前沿支配——这也解释了为什么「手调三个参数」远不如让编译器把参数暴露出来自动搜。
+
+把搜索范围从映射扩展到硬件本身，就是**加速器设计空间搜索**。联合搜索网络、编译映射与硬件参数的框架（NAAS，DAC 2021）及其「重要性编码」已在小节 1 末尾详细讲过，这里只补两点。其一，硬件侧除了数值型的规模参数（PE 数、L1/L2 容量、带宽）之外还要搜**连通性参数**：阵列是 1D/2D/3D、各维尺寸、以及 PE 间的互连方式；连通性之所以难编码，是因为它不是数值，而且改了它编译器的映射策略也要重写，所以多数框架干脆不搜。NAAS 的技巧是把连通性等同于「选哪些维度做并行」——在输入通道 $C$ 上并行意味着 PE 内部的部分和寄存器要有一条归约连线，在输出通道 $K$ 上并行意味着要向 PE 内的输入特征寄存器做广播——这样连通性就落回到可排序的重要性向量上。其二，搜索要有硬件反馈，而反馈的精度取决于评估器：外层用进化算法生成硬件、内层用映射优化器找最佳映射、再由解析模型（如 MAESTRO）给出能量延迟积（energy-delay product，EDP）。当搜索的对象是**混合精度**位宽时，反馈可以来自**位可变加速器**：HAQ（CVPR 2019）用强化学习为每层选权值与激活位宽（$n$ 层的空间是 $64^n$），奖励直接来自 BitFusion（边缘）与 BISMO（云/边缘）这类位串行阵列的实测延迟与能耗——这类阵列把一个 $N \times M$ 位的乘加按位展开，每拍用与门产生一个位积、移位后累加，于是任意位宽都能跑，而延迟与位宽成正比，正好给出「省一位值多少」的真实代价。
+
+第三条线索是 Transformer 专用加速里一个反复出现的现象：**矩阵乘一旦被加速，softmax 就成了瓶颈**。原因有三——注意力每层都要做多次 softmax（CNN 里 softmax 只在最后一层）；它不是逐点函数，朴素实现要对一行扫三遍（求最大值、求指数和、逐元素相除）；而且它在量化网络里很难处理。三条应对路线各有取舍：（一）**近似指数**。SoftEx（DATE 2025）用 Schraudolph 方法——直接把定点化的 $x$ 写进浮点数的指数字段从而一步得到 $e^x$ 的粗略值——再用分段多项式修正尾数，平均相对误差 0.14%，相对 8 个 RISC-V 核快最多 10.8 倍、能耗低最多 26.8 倍。（二）**在量化值上直接算**，连指数单元都不要。ITA（集成 Transformer 加速器）把 $\mathrm{softmax}(x_i) = e^{x_i - \max x} / \sum_j e^{x_j - \max x}$ 换成以 2 为底的形式 $2^{(x_i - \max x) \gg G} / \sum_j 2^{(x_j - \max x) \gg G}$，于是「指数」退化成移位、流水线变成「归一化 → 累加分母 → 分母取倒数」三段可对流式数据边来边算的结构，平均绝对误差 0.46%；代价极小——在 GF22、500 MHz、0.17 mm² 的 INT8 加速器里 softmax 模块只占 3.3% 面积、1.4% 功耗，整体 51.1 TOPS/W。（三）**通用的分段多项式通道**。MINT-FX（ICCD 2026）在 MXINT8 的 $32 \times 32$ 乘加阵列（每拍 1024 个 INT8 积，整数树按 32 元素的微缩放块归约，再转 BF16 并把两个 E8M0 块指数加到阶码上）与块量化器之间插入 PACE 分段多项式通道，用同一组硬件跑 GELU、softmax 与 LayerNorm；它的设计空间探索正是本主题的范式：三个旋钮（阵列 1K/2K/4K、通道比 $L/W$ 取 1 到 1/8、分段数 4 到 64）各自对精度、面积、周期、能耗的影响分开测——软件侧用 6 个 ViT 与 2 个语言模型验证一次多项式、8 段就够（全数据通路相对 FP32 检查点精度变化都在 0.7% 以内，无需微调），硬件侧在 GF12、1 GHz 后端实测面积与功耗，最后的结论按阵列规模分叉：2K/4K 阵列上满通道只比纯 GEMM 多不到 16% 面积，直接用满；1K 阵列满通道要多 25%，面积紧张时改用半通道，换来 10% 以内的能耗与 17% 以内的延迟代价。算子级的融合与注意力在专用硬件上的落地见「算子与核函数优化／融合」与「持久化与专用硬件上的注意力」。
+
+## 新型计算范式加速器（Accelerators for emerging computing paradigms，前沿）
+
+前两个主题都还在「稠密张量 + 数字乘加」的框架内。跳出这个框架有四种已经做到硅片的路线，它们的共同动机都是在极低功耗（µW 到 mW）下做有用的推理甚至训练。**脉冲神经网络**（spiking neural network，SNN）给张量多加一维时间，把激活换成 1 比特的脉冲，把非线性换成**泄漏积分放电**（leaky integrate-and-fire，LIF）神经元；于是卷积里不再有乘法——有脉冲就加一次权值，没有就什么都不做。关键是数据表示：事件按**坐标表**（coordinate list，COO）加时间戳排成一条流（字段为操作、时间、通道、$Y$、$X$），空事件天然被跳过，能耗因而与真实活动量成正比，这叫**能耗比例性**（energy proportionality）。PULP 的 SNE（DATE 2022）就是这样一台数据流引擎：两个数据流送器从 L2 取事件流，突触交叉开关（synaptic crossbar）在层之间路由事件，若干 engine 各含 16 条 LIF 数据通路，每条通路以时分复用方式承载 64 个神经元（膜电位存在本地 2 kB 状态 SRAM 里，权值是本地约 1.1 kB、256 组 $3\times3$ 的 4 比特核），一次**突触操作**（synaptic operation，SOP）在单周期内完成「权值累加到膜电位 + 按距上次更新的时间做线性泄漏（迭代减去一个常量）+ 过阈值发放 + 膜电位复位」，电路上就是 1 个 4 位加、1 个 8 位乘、1 个 8 位减、1 个 8 位比较；22 nm、400 MHz 下 0.221 pJ/SOP、4.54 TOP/s/W，面积与功耗随 slice 数线性扩展而每次推理能量几乎恒定，在能效上已能与模拟/混合信号神经形态芯片正面竞争（对比表里 Loihi 为 23 pJ/SOP、TrueNorth 27 pJ/SOP）。SNE 与极低精度引擎 CUTIE 一起集成在 GF22 的 Kraken SoC 上（9 mm²，三个独立时钟/电源域，cluster 370 MHz、SNE 220 MHz、CUTIE 140 MHz），用于纳米无人机上的事件相机与帧相机融合处理。但专用神经形态硅片并非唯一出路：它们的通病是算术精度受限、激活函数硬连死、不能做通用计算。SpikeStream（DATE 2025）证明通用核加轻量 ISA 扩展也行——在 8 核 Snitch 集群上用**间接流寄存器**（indirect stream register，把访存流映射到体系结构寄存器，地址计算与装载存储交给专门硬件，再用索引数组做 scatter/gather）配合硬件循环 `frep` 处理不规则脉冲，相对不用流寄存器的实现平均加速 5.62 倍（FP16）到 7.29 倍（FP8），相对 Loihi 性能高 2.38 倍、能效高 2.37 倍，相对 LSMCore 能效高 3.46 倍；它也顺手指出在序执行 CPU 上跑 SNN 的真瓶颈是不规则访存造成的存储低效，而不是算力。
+
+**超维计算**（hyperdimensional computing，HDC）走得更远：它连「数值」都换掉，用维度 $D > 1000$ 的二值长向量（binary spatter code）表示符号，相似度用汉明距离度量（$V_A \approx V_B$ 当且仅当 $d_{\mathrm{Hamming}}(V_A, V_B) \ll D/2$）。$D$ 很大时两个随机向量近似正交的概率趋近 1，于是随机选的向量天然可以当互不干扰的符号用，而被噪声污染的向量只要在**项存储**（item memory，IM）里查最相似的一项就能高概率恢复。四类运算就够搭出算法：**捆绑**（bundling，$+$，逐位取多数，结果与所有操作数都相似，用来做集合/叠加）、**绑定**（binding，$\odot$，逐位异或，结果与两个操作数都近似正交，而再绑定同一向量可还原，用来做键值配对）、**置换**（permutation，$\pi$，固定置换打乱位序，一元运算，把向量映到正交子空间，用来编码顺序）、以及**联想查找**。硬件上两处设计值得记：项存储做成**标准单元存储**（standard-cell memory，SCM）而不是 SRAM，因为它支持 $32 \times 1024$ 这类怪异长宽比、天然耐激进降压、而且能一次并行读出全部字（最小距离搜索需要这个）——这本质上是近存储计算；更妙的是**可再生成的项存储**：把许多项向量存进 ROM 太贵，改成一个硬连线的种子向量加一串随机置换，置换本身再做迭代分解，于是不需要 ROM、支持任意多个项、而且访问任一项只要 $\log_2 n$ 周期。基于这些的 Hypnos 加速器做成了 Vega SoC（GF22、十核 IoT 端节点）的**常开域**，670 kGE、32 kbit SCM、0.6 V，32 kHz 时钟下三通道 HDC 推理总功耗约 3 µW、200 kHz 下约 15 µW。
+
+剩下两条路线更靠近传统数字电路，但把精度与存储位置推到了极端。**可变精度与三值加速器**的出发点是：二值网络（binarized neural network，BNN）虽然极省（XNE 这类 XNOR 引擎在 22 FDX 实测能效达 46.3 TOP/s/W，前提是全部数据放在 SCM 里），但即使重训练精度损失也高达 10%，所以位宽必须可调。**基于二值的量化**（binary-based quantization，BBQ）给出了统一的分解：一个 $N$ 位激活与 $M$ 位权值的卷积等于若干二值卷积按 2 的幂加权求和，
+$$y_{k_{\mathrm{out}}} = \mathrm{quant}\Big(\sum_{i=0}^{M}\sum_{j=0}^{N}\sum_{k_{\mathrm{in}}} 2^{i} 2^{j}\, W_{\mathrm{bin}}[k_{\mathrm{out}}, k_{\mathrm{in}}] \otimes x_{\mathrm{bin}}[k_{\mathrm{in}}]\Big),$$
+于是一台只会做二值卷积的引擎加上移位与累加就支持任意位宽，而代价（周期数）正比于位宽之积——这正是上一个主题里混合精度搜索所依赖的硬件反馈。可重构二值引擎 RBE 按此构造：$9\times9$ 的 block 阵列，每个 block 内 32 路 BinConv 加归约树再做 scale & add，峰值 $9\times9\times4\times32 = 10368$ 操作/周期，相对集群上的软件实现在同等精度下能效高 10 到 20 倍（约 0.1 pJ/op）。走向另一个极端的 CUTIE 则固定用**三值**（ternary）权值与激活，并把一切都完全展开：不是反复复用 MAC，而是把整个内积一拍算完（电路上是完全展开的加法树），一个输出通道一个计算单元、权值与部分和全部留在本地，存储用压缩三值编码（1.6 比特/操作数），流水级尽量少以压低时钟开销，不用的单元用寄存器静默掉以减少翻转。选三值而不是二值是经过权衡的：同样的网络与加速器上三值能效高 50%、精度高 4%，等精度下每次推理能量低 4.8 倍；而且结果重新三值化时用**双阈值**，顺手把卷积偏置、批归一化的偏置与缩放全部折进阈值里（批归一化折叠的量化视角见「量化」一章）。TSMC 7 nm、128 通道 $3\times3$、$32\times32$ 特征图的配置下平均能效 2.1 POp/s/W、峰值 3.1 POp/s/W，CIFAR-10 上 66 MHz、7.8 mW、每次推理 0.52 µJ。把这些路线放到同一把尺子上，22 FDX、0.6 V、高利用率下每次操作的能量大致是：能效型 RISC-V 核约 20 pJ（8 位）→ ISA 扩展（XPULPV2/V3）1–2 pJ → 可配置数据通路（HWCE、RBE）50–100 fJ（4 位）→ 完全专用数据通路（XNE、CUTIE）5–10 fJ（三值），每一级约 10 到 20 倍。最后，**近存储训练加速器**说明同一思路也能用于训练：NTX 以一个 float32 融合乘加核为中心，配一个约 300 位的部分进位保留累加器（写回内存时才做规格化），数据通路另外支持 ReLU、比较与掩码以算各层导数；控制侧是 5 层嵌套的硬件循环加 3 个地址发生器（一次 3D 卷积只需配好地址发生器与循环边界就自行跑完），配置通过内存映射寄存器下发，两个端口直接读写集群内的紧耦合数据存储；一个 RISC-V 核私有地控制 8 个 NTX 单元，1.25 GHz 下 20 Gflop/s、5 GB/s 带宽、9.3 pJ/flop、0.51 mm²，靠复制整个集群扩展。注意此处有数字分歧：同一套课件在芯片一页给 NTX 标 260 Gflop/s/W，与 9.3 pJ/flop（约 107 Gflop/s/W）不一致，应是不同电压/频率工作点，**存疑**，引用时须说明口径。
+
+四条路线适合什么负载，可以这样总结：
+
+| 范式 | 吃什么样的数据 | 省在哪里 | 不适合什么 |
+|---|---|---|---|
+| 脉冲神经网络 | 事件相机等天然稀疏、带时间维的流 | 无事件不计算，能耗与活动量成正比 | 稠密大批量张量；精度要求高的回归 |
+| 超维计算 | 少量符号的分类、联想检索、常开唤醒 | 运算退化为异或/多数/置换，µW 级 | 需要精确数值与梯度训练的任务 |
+| 可变精度与三值 | 可重训练、能容忍低位宽的 CNN | 乘法退化为位运算，fJ 级每操作 | 大语言模型等对位宽敏感的负载 |
+| 近存储训练 | 片上数据集上的训练与反向传播 | 宽累加器 + 硬件循环，省控制与搬运 | 需要跨节点通信的大规模训练 |
+
+统一硬件抽象如何把这些差异巨大的后端接进同一套编译栈，见「AI 编译器／统一硬件抽象与多后端接入」；小节 2 末尾的「变换、压缩、近似、非传统器件」四类归并给出了这些范式在整个优化谱系里的位置，其中存内计算与模拟器件路线的存储耦合形态见小节 7；稀疏数据通路的硬件结构同见小节 7。
+
+## 参考来源
+
+- Stanford CS149《Parallel Computing》fall 2025 第 10 讲「Hardware Specialization」与第 11 讲「Programming Specialized Hardware for AI」
+- Stanford CS149 fall 2024 第 12 讲「Programming Specialized Hardware for AI」
+- Stanford CS149 fall 2023 第 17 讲「Hardware Specialization and Algorithm Specific Programming」（Spatial 与流式执行模型）
+- Stanford CS149 fall 2022 与 fall 2020 第 17 讲「Heterogeneity / Hardware Specialization」（控制器层次与性能调试）
+- Stanford CS149 fall 2019 第 17 讲「Spatial」
+- MIT 6.5940《TinyML and Efficient AI Computing》2026 秋第 6 讲「Quantization II」、第 8 讲「Neural Architecture Search II」；2022 秋第 8 讲
+- PULP Platform 公开报告：R. Prasad 等「TRANSPIRE: An energy-efficient TRANSprecision floating-point Programmable archItectuRE」（DATE 2020）
+- PULP Platform 公开报告：A. Di Mauro「SNE: an Energy-Proportional Digital Accelerator for Sparse Event-Based Convolutions」（DATE 2022）与「Neuromorphic Computing on PULP」（PULP Training, Lugano 2023）
+- PULP Platform 公开报告：S. Manoni 等「SpikeStream: Accelerating Spiking Neural Network Inference on RISC-V Clusters with Sparse Computation Extensions」（DATE 2025）
+- PULP Platform 公开报告：A. Belano 等「SoftEx: a Low Power and Flexible Softmax Accelerator with Fast Approximate Exponentiation」（DATE 2025）
+- PULP Platform 公开报告：L. Kesting 等「MINT-FX: Microscaling Integer Accelerator Template with Flexible Nonlinear Function Execution」（ICCD 2026）
+- PULP Platform 公开报告：G. İslamoğlu、M. Eggimann「Next Generation AI: Transformers and Hyper-Dimensional Computing」（PULP Training, Lugano 2023）
+- PULP Platform 公开报告：M. Scherer「CUTIE – Beyond PetaOp/s/W Ternary DNN Acceleration」（tinyML Summit 2021）
+- PULP Platform / HiPEAC ACACES 2021 课程讲义第 4 讲「PULP Accelerators」与第 5 讲「PULP Chips」
+- 经上述课程与报告转引的论文：R. Prabhakar, Y. Zhang et al., "Plasticine: A Reconfigurable Architecture for Parallel Patterns," ISCA 2017；D. Koeplinger et al., "Spatial: A Language and Compiler for Application Accelerators," PLDI 2018；Y. Lin et al., "NAAS: Neural Accelerator Architecture Search," DAC 2021；K. Wang et al., "HAQ: Hardware-Aware Automated Quantization with Mixed Precision," CVPR 2019；F. Schuiki, M. Schaffner, F. K. Gürkaynak, L. Benini, "A Scalable Near-Memory Architecture for Training Deep Neural Networks on Large In-Memory Datasets," IEEE Trans. Computers 2019；A. Di Mauro et al., "XNE: XNOR Neural Engine," IEEE TCAS-I 2020；A. S. Prasad et al., "PACE: An Optimal Piecewise Polynomial Approximation Unit for Flexible and Efficient Transformer Non-linearity Acceleration," ISVLSI 2025
