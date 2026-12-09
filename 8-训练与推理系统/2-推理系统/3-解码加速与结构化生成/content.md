@@ -75,7 +75,7 @@ while len(out) < max_new_tokens:
 1. 采 $r \sim U(0,1)$，若 $r < \min\left(1, \dfrac{p(x)}{q(x)}\right)$ 则**接受** $x$；
 2. 否则**拒绝**，并从**归一化残差分布**（normalized residual distribution）
 
-$$p'(\cdot) = \frac{\max\big(0,\ p(\cdot) - q(\cdot)\big)}{\sum_{v} \max\big(0,\ p(v) - q(v)\big)}$$
+$$p'(\cdot) = \frac{\max\{0,\ p(\cdot) - q(\cdot)\}}{\sum_{v} \max\{0,\ p(v) - q(v)\}}$$
 
    重新采一个词元作为这个位置的输出，并丢弃其后的全部草稿。
 
