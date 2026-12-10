@@ -84,8 +84,12 @@
       let secs = upto(3).filter(x => x.location().page() >= ch.location().page())
       let label = if secs.len() > 0 [#ch.body　#secs.last().body] else [#ch.body]
       set text(size: 8.5pt, font: sans)
-      if calc.even(p) [#p #h(1fr) #label] else [#label #h(1fr) #p]
-      v(-0.6em)
+      set par(first-line-indent: 0pt, justify: false)
+      block(width: 100%, below: 0.35em, if calc.even(p) {
+        grid(columns: (auto, 1fr), align(left, str(p)), align(right, label))
+      } else {
+        grid(columns: (1fr, auto), align(left, label), align(right, str(p)))
+      })
       line(length: 100%, stroke: 0.4pt + gray.lighten(30%))
     }
   })
