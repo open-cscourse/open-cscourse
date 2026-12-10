@@ -46,8 +46,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: 安装 pandoc、中文字体与 typst
         run: |
-          for i in 1 2 3; do sudo apt-get update -qq && break; sleep 15; done
-          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+          # apt-get update 偶尔会部分失败却仍然返回 0，随后 install 报 Unable to locate package，
+          # 所以把 update 和 install 放在同一个重试循环里。
+          for i in 1 2 3; do
+            sudo apt-get update -qq || true
+            sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk && break
+            sleep 15
+          done
+          fc-list | grep -qi "noto sans cjk" || { echo "中文字体没装上"; exit 1; }
           curl -sSLo /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-1-amd64.deb"
           sudo dpkg -i /tmp/pandoc.deb
           pandoc --version | head -1
@@ -76,8 +82,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: 安装 pandoc、中文字体与 typst
         run: |
-          for i in 1 2 3; do sudo apt-get update -qq && break; sleep 15; done
-          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+          # apt-get update 偶尔会部分失败却仍然返回 0，随后 install 报 Unable to locate package，
+          # 所以把 update 和 install 放在同一个重试循环里。
+          for i in 1 2 3; do
+            sudo apt-get update -qq || true
+            sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk && break
+            sleep 15
+          done
+          fc-list | grep -qi "noto sans cjk" || { echo "中文字体没装上"; exit 1; }
           curl -sSLo /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-1-amd64.deb"
           sudo dpkg -i /tmp/pandoc.deb
           pandoc --version | head -1
@@ -100,8 +112,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: 安装 pandoc、中文字体与 typst
         run: |
-          for i in 1 2 3; do sudo apt-get update -qq && break; sleep 15; done
-          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+          # apt-get update 偶尔会部分失败却仍然返回 0，随后 install 报 Unable to locate package，
+          # 所以把 update 和 install 放在同一个重试循环里。
+          for i in 1 2 3; do
+            sudo apt-get update -qq || true
+            sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk && break
+            sleep 15
+          done
+          fc-list | grep -qi "noto sans cjk" || { echo "中文字体没装上"; exit 1; }
           curl -sSLo /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-1-amd64.deb"
           sudo dpkg -i /tmp/pandoc.deb
           pandoc --version | head -1
@@ -130,8 +148,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: 安装 pandoc、中文字体与 typst
         run: |
-          for i in 1 2 3; do sudo apt-get update -qq && break; sleep 15; done
-          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+          # apt-get update 偶尔会部分失败却仍然返回 0，随后 install 报 Unable to locate package，
+          # 所以把 update 和 install 放在同一个重试循环里。
+          for i in 1 2 3; do
+            sudo apt-get update -qq || true
+            sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk && break
+            sleep 15
+          done
+          fc-list | grep -qi "noto sans cjk" || { echo "中文字体没装上"; exit 1; }
           curl -sSLo /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-1-amd64.deb"
           sudo dpkg -i /tmp/pandoc.deb
           pandoc --version | head -1
