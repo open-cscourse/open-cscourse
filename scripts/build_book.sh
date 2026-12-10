@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# markdown -> typst -> PDF. Needs pandoc and typst, plus a CJK font (Noto CJK).
+# 全书：markdown -> typst -> PDF。需要 pandoc、typst，以及 scripts/fetch_fonts.sh 下载的字体和 Noto CJK。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+./scripts/fetch_fonts.sh >/dev/null
 python3 scripts/assemble_book.py
-pandoc build/book.md -s -t typst --wrap=none --toc --toc-depth=3 \
-  -V title="OPEN CSCOURSE" \
-  -V lang=zh -V mainfont="Noto Serif CJK SC" -V fontsize=10pt -V papersize=a4 \
-  -V header-includes='#show raw: set text(font: "Noto Sans Mono CJK SC", size: 8.5pt)
-#set par(justify: true, leading: 0.72em)
-#show heading: set block(above: 1.2em, below: 0.7em)' \
-  -o build/book.typ
-typst compile --font-path /usr/share/fonts build/book.typ build/book.pdf
+./scripts/md2typ.sh build/book.md build/book-body.typ
+sed -i '1i #import "/templates/style.typ": *' build/book-body.typ
+cat > build/book.typ <<'TYP'
+#import "/templates/book.typ": *
+#show: book
+#include "book-body.typ"
+TYP
+typst compile --root . --font-path .fonts build/book.typ build/book.pdf
 echo "build/book.pdf: $(du -h build/book.pdf | cut -f1)"

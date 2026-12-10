@@ -1,6 +1,6 @@
 name: build
 
-# 产物：一个全书 PDF，加上每个有幻灯片的节一个 pptx。
+# 产物：一个全书 PDF，加上每个有幻灯片的节一份幻灯片 PDF（typst + touying，版式见 templates/）。
 # 每个 job 只做一件事并上传自己的中间产物，最后 bundle 把它们合成一个可下载的包。
 on:
   push:
@@ -12,10 +12,10 @@ permissions:
   contents: read
 
 env:
-  TYPST_VERSION: "0.12.0"
+  TYPST_VERSION: "0.15.1"
   # pandoc 必须锁版本：不同版本把 LaTeX 数学转成 typst 的写法不一样，
-  # 发行版自带的旧版会生成 typst 不认识的符号名（如 mapsto），本机验证就测不出来。
-  PANDOC_VERSION: "3.1.11.1"
+  # 发行版自带的旧版会生成 typst 不认识的符号名（如 mapsto）；typst 0.15 又改了一批符号名，需要 pandoc 3.14。
+  PANDOC_VERSION: "3.14"
 
 jobs:
   prepare:
@@ -68,17 +68,23 @@ jobs:
         sec: ${{ fromJSON(needs.prepare.outputs.sections) }}
     steps:
       - uses: actions/checkout@v4
-      - name: 安装 pandoc
+      - name: 安装 pandoc、中文字体与 typst
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
           curl -sSLo /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-1-amd64.deb"
           sudo dpkg -i /tmp/pandoc.deb
           pandoc --version | head -1
+          curl -sSLo /tmp/typst.tar.xz "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-x86_64-unknown-linux-musl.tar.xz"
+          tar -xf /tmp/typst.tar.xz -C /tmp
+          sudo install /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
+          typst --version
       - name: 编译
         run: ./scripts/build_slides.sh "${{ matrix.sec.id }}"
       - uses: actions/upload-artifact@v4
         with:
           name: slides-${{ matrix.sec.id }}
-          path: build/slides/*.pptx
+          path: build/slides/*.pdf
           if-no-files-found: error
 
   bundle:

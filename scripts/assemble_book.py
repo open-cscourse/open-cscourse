@@ -4,6 +4,9 @@ Headings: 篇 #, 章 ##, 节 ###, 小节 ####, so a content.md (# 小节, ## 主
 import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from structure import walk, ROOT
+def rebase(text, d):
+    """小节里的相对图片路径改成相对仓库根的绝对路径（typst 以 --root . 编译）。"""
+    return re.sub(r'(!\[[^\]]*\]\()(?![a-z]+://|/)([^)\s]+)', lambda m: f'{m.group(1)}/{d}/{m.group(2)}', text)
 CN = '一二三四五六七八九十'
 def shift(text, by=3):
     out, fence = [], None
@@ -33,7 +36,7 @@ for pname, ci, cn, si, sn, ui, un, d in walk():
     c = f'{ROOT}/{d}/content.md'
     if os.path.exists(c):
         t = open(c, encoding='utf-8').read()
-        t = re.sub(r'\A#\s+.*\n', '', t)        # drop the 小节 title, the heading above replaces it
+        t = rebase(re.sub(r'\A#\s+.*\n', '', t), d)        # drop the 小节 title, the heading above replaces it
         o += [shift(t).strip(), '']
     else: o += ['（本小节正文待写。）', '']
 os.makedirs(f'{ROOT}/build', exist_ok=True)
