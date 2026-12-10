@@ -35,6 +35,7 @@
 // 整体高度固定为版心的 76%；代码一栏的内容按格子大小整体缩放，保证放得下。
 #let fit-in(w, h, body) = {
   let m = measure(body)
+  if m.width == 0pt or m.height == 0pt { return body }
   let k = calc.min(1, w / m.width, h / m.height)
   scale(k * 100%, reflow: true, body)
 }
