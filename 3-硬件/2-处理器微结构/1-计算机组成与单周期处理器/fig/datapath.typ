@@ -1,115 +1,159 @@
-// 单周期 RV32I 数据通路。用法：
-//   typst compile --root ../../../.. --input hl=lw datapath.typ datapath-lw.svg
-// hl 取 none / add / lw / sw / beq，高亮该指令用到的连线与部件。
+// 单周期 RV32I 数据通路的逐步演变。用法：
+//   typst compile --root <仓库根> --input stage=5 datapath.typ datapath-5.svg
+// stage 0  只会 PC+4         1  取指          2  add          3  addi
+//       4  lw、sw            5  beq           6  jal          7  控制存储器
+//       8  异常
+// 每一步新加的部件和连线画成蓝色；灰底的是状态元件。
 #import "@preview/cetz:0.5.3": canvas, draw
 #let accent = rgb("#0B7285")
 #let ink = rgb("#1F2D3A")
-#let hl = sys.inputs.at("hl", default: "none")
+#let stage = int(sys.inputs.at("stage", default: "7"))
 #set page(width: auto, height: auto, margin: 6pt, fill: white)
 #set text(font: ("Fira Sans", "Noto Sans CJK SC"), size: 7.5pt, fill: ink)
 
-#let on(tags) = hl != "none" and (tags == "all" or hl in tags)
-#let dim = if hl == "none" { ink } else { gray.lighten(20%) }
-#let st(tags) = if on(tags) { 1.8pt + accent } else { 0.8pt + dim }
-#let fl(tags) = if on(tags) { accent.lighten(85%) } else { white }
+#let has(f, t: 99) = stage >= f and stage <= t
+#let col(f) = if f == stage { accent } else { ink }
+#let st(f) = if f == stage { 1.6pt + accent } else { 0.8pt + ink }
+#let statefill = luma(235)
 
 #canvas(length: 0.75cm, {
   import draw: *
-  let wire(tags, ..pts, arrow: true) = line(..pts, stroke: st(tags),
-    mark: if arrow { (end: ">", fill: if on(tags) { accent } else { dim }, scale: 0.6) } else { none })
-  let dot(tags, p) = circle(p, radius: 0.07, fill: if on(tags) { accent } else { dim }, stroke: none)
-  let unit(tags, a, b, body) = {
-    rect(a, b, radius: 0.12, stroke: st(tags), fill: fl(tags))
-    content((rel: (0, 0), to: (a, 50%, b)), align(center, body))
+  // 连线：f 是出现的阶段，t 是最后存在的阶段
+  // from：从哪个阶段开始画（默认就是 f）；颜色仍按 f 判断是否为新加
+  let wire(f, ..pts, t: 99, from: none, arrow: true) = if has(if from == none { f } else { from }, t: t) {
+    line(..pts, stroke: st(f), mark: if arrow { (end: ">", fill: col(f), scale: 0.6) } else { none })
   }
-  let mux(tags, x, y0, y1, sel) = {
-    rect((x, y0), (x + 0.5, y1), radius: 0.25, stroke: st(tags), fill: fl(tags))
-    content((x + 0.25, y1 + 0.35), text(size: 6.5pt, fill: accent.darken(10%), sel))
+  let dot(f, p, t: 99) = if has(f, t: t) { circle(p, radius: 0.07, fill: col(f), stroke: none) }
+  let unit(f, a, b, body, state: false, t: 99) = if has(f, t: t) {
+    rect(a, b, radius: 0.12, stroke: st(f),
+      fill: if state { statefill } else if f == stage { accent.lighten(88%) } else { white })
+    content((a, 50%, b), align(center, body))
   }
-  let lbl(p, body, anchor: "south") = content(p, text(size: 6.5pt, body), anchor: anchor, padding: 0.08)
+  let mux(f, x, y0, y1, t: 99) = if has(f, t: t) {
+    rect((x, y0), (x + 0.5, y1), radius: 0.25, stroke: st(f),
+      fill: if f == stage { accent.lighten(88%) } else { white })
+  }
+  let sig(f, p, body, t: 99, anchor: "center") = if has(f, t: t) {
+    content(p, text(size: 6.5pt, fill: if f == stage { accent } else { accent.darken(25%) }, body), anchor: anchor)
+  }
+  let lbl(f, p, body, anchor: "south", t: 99) = if has(f, t: t) {
+    content(p, text(size: 6.5pt, fill: col(f), body), anchor: anchor, padding: 0.08)
+  }
+  let small(body) = text(size: 6pt, body)
 
-  let A = "all"
-  let seq = ("add", "lw", "sw")
+  // ================= PC 与 PC+4 =================
+  unit(0, (1.2, 4.0), (2.2, 5.0), [*PC*], state: true)
+  wire(0, (2.2, 4.5), (2.6, 4.5), (2.6, 7.2), (3.0, 7.2))
+  unit(0, (3.0, 6.8), (4.0, 7.6), [+4])
+  wire(0, (4.0, 7.2), (4.4, 7.2), (4.4, 8.2), (-0.4, 8.2), (-0.4, 4.5), (1.2, 4.5), t: 4)
+  wire(0, (4.0, 7.2), (4.4, 7.2), (4.4, 8.2), (-0.4, 8.2), (-0.4, 4.9), (0, 4.9), from: 5)
+  lbl(0, (1.8, 8.2), [PC+4])
 
-  // ---- 取指 ----
-  mux(A, 0, 3.8, 5.2, [PCSel])
-  wire(A, (0.5, 4.5), (1.2, 4.5))
-  unit(A, (1.2, 4.0), (2.2, 5.0), [*PC*])
-  wire(A, (2.2, 4.5), (3.2, 4.5))
-  dot(A, (2.6, 4.5))
-  unit(A, (3.2, 2.8), (5.2, 5.2), [IMEM\ #text(size: 6pt)[指令存储器]])
-  // PC+4
-  wire(seq, (2.6, 4.5), (2.6, 7.2), (3.0, 7.2))
-  unit(seq, (3.0, 6.8), (4.0, 7.6), [+4])
-  wire(seq, (4.0, 7.2), (4.4, 7.2), (4.4, 8.2), (-0.4, 8.2), (-0.4, 4.9), (0, 4.9))
-  wire("jal", (4.4, 8.2), (20.6, 8.2), (20.6, 4.3), (21.0, 4.3))
-  dot(seq, (4.4, 8.2))
-  lbl((17, 8.2), [PC+4])
+  // PCSel（第 5 步出现，第 8 步再加两路）
+  mux(5, 0, 3.8, 5.2, t: 7)
+  mux(8, 0, 3.8, 6.0)
+  wire(5, (0.5, 4.5), (1.2, 4.5))
+  sig(5, (0.25, 3.45), [PCSel])
 
-  // ---- 指令总线与译码 ----
-  wire(A, (5.2, 4.0), (6.2, 4.0), arrow: false)
-  line((6.2, 1.6), (6.2, 9.4), stroke: st(A))
-  wire(A, (6.2, 9.4), (7.0, 9.4))
-  unit(A, (7.0, 9.0), (22.6, 9.8),
-    [*控制逻辑*　#text(size: 6.5pt)[输入：指令、BrEq/BrLT　输出：PCSel ImmSel RegWEn BrUn ASel BSel ALUSel MemRW WBSel]])
-  wire(("add", "lw", "sw", "beq"), (6.2, 6.1), (7.0, 6.1)); lbl((6.6, 6.1), [rs1])
-  wire(("add", "sw", "beq"), (6.2, 5.3), (7.0, 5.3)); lbl((6.6, 5.3), [rs2])
-  wire(("add", "lw"), (6.2, 4.5), (7.0, 4.5)); lbl((6.6, 4.5), [rd])
-  wire(("lw", "sw", "beq"), (6.2, 1.6), (7.0, 1.6))
-  lbl((5.7, 4.0), [指令])
+  // ================= 取指 =================
+  dot(1, (2.6, 4.5))
+  wire(1, (2.6, 4.5), (3.2, 4.5))
+  unit(1, (3.2, 2.8), (5.2, 5.2), [IMEM\ #small[指令存储器]], state: true)
+  wire(1, (5.2, 4.0), (6.2, 4.0), t: 1)
+  lbl(1, (5.7, 4.0), [指令], t: 1)
+  if stage == 1 { content((6.3, 4.0), text(size: 6.5pt, fill: accent)[还没有人用它], anchor: "west") }
 
-  // ---- 寄存器堆与立即数 ----
-  unit(("add", "lw", "sw", "beq"), (7.0, 3.4), (9.4, 6.6), [*RegFile*\ #text(size: 6pt)[寄存器堆]])
-  content((8.2, 6.9), text(size: 6.5pt, fill: accent.darken(10%), [RegWEn]))
-  unit(("lw", "sw", "beq"), (7.0, 1.0), (9.4, 2.2), [ImmGen\ #text(size: 6pt)[立即数生成]])
-  content((8.2, 0.7), text(size: 6.5pt, fill: accent.darken(10%), [ImmSel]))
+  // ================= 指令总线与译码 =================
+  if has(2) {
+    line((5.2, 4.0), (6.2, 4.0), stroke: st(1))
+    line((6.2, 4.0), (6.2, 6.1), stroke: st(2))
+    content((5.7, 4.0), text(size: 6.5pt)[指令], anchor: "south", padding: 0.08)
+  }
+  if has(3) { line((6.2, 1.6), (6.2, 4.0), stroke: st(3)); line((6.2, 6.1), (6.2, 9.4), stroke: st(3)) }
+  wire(2, (6.2, 6.1), (7.0, 6.1)); lbl(2, (6.6, 6.1), [rs1])
+  wire(2, (6.2, 5.3), (7.0, 5.3)); lbl(2, (6.6, 5.3), [rs2])
+  wire(2, (6.2, 4.5), (7.0, 4.5)); lbl(2, (6.6, 4.5), [rd])
+  wire(3, (6.2, 1.6), (7.0, 1.6))
+  wire(3, (6.2, 9.4), (7.0, 9.4)); lbl(3, (6.1, 9.4), [opcode], anchor: "south-east")
 
-  // R[rs1]
-  wire(("add", "lw", "sw"), (9.4, 6.1), (12.6, 6.1)); lbl((9.5, 6.1), [R\[rs1\]], anchor: "south-west")
-  wire("beq", (10.0, 6.1), (10.0, 7.6), (10.6, 7.6)); dot("beq", (10.0, 6.1))
-  // R[rs2]
-  wire("add", (9.4, 4.6), (12.6, 4.6)); lbl((9.5, 4.6), [R\[rs2\]], anchor: "south-west")
-  line((9.4, 4.6), (10.3, 4.6), stroke: st(("add", "sw", "beq")))
-  wire("beq", (10.3, 4.6), (10.3, 7.2), (10.6, 7.2)); dot(("sw", "beq"), (10.3, 4.6))
-  wire("sw", (10.3, 4.6), (10.3, 2.6), (15.4, 2.6), (15.4, 3.2), (16.0, 3.2))
-  // 比较器
-  unit("beq", (10.6, 6.9), (12.2, 7.9), [比较器])
-  content((10.6, 8.15), text(size: 6.5pt, fill: accent.darken(10%), [BrUn]))
-  wire("beq", (11.8, 7.9), (11.8, 9.0)); lbl((11.9, 8.45), [BrEq BrLT], anchor: "west")
+  // 控制
+  unit(3, (7.0, 9.0), (22.6, 9.8), t: 6,
+    [*控制逻辑*　#small[根据 opcode 产生各个控制信号（蓝色小字）]])
+  unit(7, (7.0, 9.0), (22.6, 9.8),
+    [*控制存储器（ROM）*　#small[以 opcode 为地址，每个字就是一组控制信号]])
+
+  // ================= 寄存器堆 =================
+  unit(2, (7.0, 3.4), (9.4, 6.6), [*RegFile*\ #small[寄存器堆]], state: true)
+  sig(4, (8.2, 6.9), [RegWEn])
+  lbl(2, (9.5, 6.3), [R\[rs1\]], anchor: "south-west")
+  lbl(2, (9.5, 4.3), [R\[rs2\]], anchor: "south-west")
+
   // 立即数
-  wire(("lw", "sw", "beq"), (9.4, 1.6), (12.2, 1.6), (12.2, 4.0), (12.6, 4.0))
+  unit(3, (7.0, 1.0), (9.4, 2.2), [ImmGen\ #small[立即数生成]])
+  sig(4, (8.2, 0.7), [ImmSel])
+  wire(3, (9.4, 1.6), (12.2, 1.6), (12.2, 3.7), (12.6, 3.7))
+
+  // ================= ALU 的两个输入 =================
+  wire(2, (9.4, 6.3), (13.6, 6.3), t: 4)
+  wire(2, (9.4, 6.3), (12.6, 6.3), from: 5)
+  wire(2, (9.4, 4.3), (13.6, 4.3), t: 2)
+  wire(2, (9.4, 4.3), (12.6, 4.3), from: 3)
+  mux(5, 12.6, 5.9, 7.2); sig(5, (12.85, 7.45), [ASel])
+  wire(5, (13.1, 6.55), (13.6, 6.55))
+  mux(3, 12.6, 3.4, 4.6); sig(3, (12.85, 3.15), [BSel])
+  wire(3, (13.1, 4.0), (13.6, 4.0))
   // PC 送 ASel
-  wire("beq", (2.6, 4.5), (2.6, 0.3), (11.8, 0.3), (11.8, 6.6), (12.6, 6.6))
-  lbl((7, 0.3), [PC])
+  wire(5, (2.6, 7.2), (2.6, 8.6), (12.4, 8.6), (12.4, 6.9), (12.6, 6.9))
+  dot(5, (2.6, 7.2)); lbl(5, (8.0, 8.6), [PC])
 
-  // ---- 执行 ----
-  mux(("add", "lw", "sw", "beq"), 12.6, 5.7, 7.0, [ASel])
-  mux(("add", "lw", "sw", "beq"), 12.6, 3.6, 4.9, [BSel])
-  wire(("add", "lw", "sw", "beq"), (13.1, 6.3), (13.6, 6.3))
-  wire(("add", "lw", "sw", "beq"), (13.1, 4.3), (13.6, 4.3))
-  let t = ("add", "lw", "sw", "beq")
-  line((13.6, 3.4), (14.8, 4.3), (14.8, 6.3), (13.6, 7.2), (13.6, 5.6), (13.9, 5.3),
-    (13.6, 5.0), close: true, stroke: st(t), fill: fl(t))
-  content((14.3, 5.3), [*ALU*])
-  content((14.2, 3.2), text(size: 6.5pt, fill: accent.darken(10%), [ALUSel]))
-  wire(t, (14.8, 5.3), (15.6, 5.3), arrow: false)
-  dot(t, (15.6, 5.3))
-  wire(("lw", "sw"), (15.6, 5.3), (15.6, 4.8), (16.0, 4.8))
-  wire(("add", "beq"), (15.6, 5.3), (15.6, 6.2), (19.6, 6.2), (19.6, 3.7), arrow: false)
-  lbl((17.6, 6.2), [ALU 结果])
-  wire("add", (19.6, 3.7), (21.0, 3.7))
-  dot(("add", "beq"), (19.6, 3.7))
-  wire("beq", (19.6, 3.7), (19.6, -0.2), (-0.7, -0.2), (-0.7, 4.1), (0, 4.1))
-  lbl((9, -0.2), [跳转目标], anchor: "north")
+  // ALU
+  if has(2) {
+    line((13.6, 3.4), (14.8, 4.3), (14.8, 6.3), (13.6, 7.2), (13.6, 5.6), (13.9, 5.3), (13.6, 5.0),
+      close: true, stroke: st(2), fill: if stage == 2 { accent.lighten(88%) } else { white })
+    content((14.3, 5.3), [*ALU*])
+  }
+  sig(7, (14.2, 3.1), [ALUSel])
 
-  // ---- 访存 ----
-  unit(("lw", "sw"), (16.0, 2.6), (18.2, 5.4), [DMEM\ #text(size: 6pt)[数据存储器]])
-  content((17.1, 5.7), text(size: 6.5pt, fill: accent.darken(10%), [MemRW]))
-  lbl((16.05, 5.05), [地址], anchor: "west")
-  wire("lw", (18.2, 4.0), (18.8, 4.0), (18.8, 3.0), (21.0, 3.0))
+  // ================= ALU 结果与写回 =================
+  wire(2, (14.8, 5.3), (15.6, 5.3), arrow: false)
+  wire(2, (15.6, 5.3), (15.6, 6.2), (19.6, 6.2), (19.6, 3.7), (22.0, 3.7), (22.0, -0.6),
+    (6.6, -0.6), (6.6, 3.8), (7.0, 3.8), t: 3)
+  wire(2, (15.6, 5.3), (15.6, 6.2), (19.6, 6.2), (19.6, 3.7), (21.0, 3.7), from: 4)
+  lbl(2, (17.6, 6.2), [ALU 结果])
+  lbl(2, (14, -0.6), [写回数据], anchor: "north")
 
-  // ---- 写回 ----
-  mux(("add", "lw"), 21.0, 2.6, 4.6, [WBSel])
-  wire(("add", "lw"), (21.5, 3.6), (22.0, 3.6), (22.0, -0.6), (6.6, -0.6), (6.6, 3.8), (7.0, 3.8))
-  lbl((14, -0.6), [写回数据], anchor: "north")
+  // ================= 数据存储器 =================
+  dot(4, (15.6, 5.3))
+  wire(4, (15.6, 5.3), (15.6, 4.8), (16.0, 4.8))
+  unit(4, (16.0, 2.6), (18.2, 5.4), [DMEM\ #small[数据存储器]], state: true)
+  sig(4, (17.1, 5.7), [MemRW])
+  lbl(4, (16.05, 5.05), [地址], anchor: "west")
+  dot(4, (10.3, 4.3))
+  wire(4, (10.3, 4.3), (10.3, 2.6), (15.4, 2.6), (15.4, 3.2), (16.0, 3.2))
+  lbl(4, (16.05, 3.2), [写数据], anchor: "west")
+  wire(4, (18.2, 4.0), (18.8, 4.0), (18.8, 3.0), (21.0, 3.0))
+  mux(4, 21.0, 2.6, 4.6); sig(4, (21.25, 4.95), [WBSel])
+  wire(4, (21.5, 3.6), (22.0, 3.6), (22.0, -0.6), (6.6, -0.6), (6.6, 3.8), (7.0, 3.8))
+
+  // ================= 分支 =================
+  unit(5, (10.6, 6.9), (12.2, 7.9), [比较器])
+  dot(5, (10.0, 6.3))
+  wire(5, (10.0, 6.3), (10.0, 7.6), (10.6, 7.6))
+  wire(5, (10.3, 4.3), (10.3, 7.2), (10.6, 7.2))
+  dot(5, (10.3, 4.3))
+  wire(5, (11.4, 7.9), (11.4, 9.0)); sig(5, (11.5, 8.3), [BrEq], anchor: "west")
+  dot(5, (19.6, 3.7))
+  wire(5, (19.6, 3.7), (19.6, -0.2), (-0.7, -0.2), (-0.7, 4.1), (0, 4.1))
+  lbl(5, (9, -0.2), [跳转目标], anchor: "north")
+
+  // ================= jal：PC+4 写回 =================
+  dot(6, (4.4, 8.2))
+  wire(6, (4.4, 8.2), (20.6, 8.2), (20.6, 4.3), (21.0, 4.3))
+
+  // ================= 异常：CSR =================
+  unit(8, (-3.6, 5.2), (-1.6, 7.0), [CSR\ #small[mtvec mepc\ mcause]], state: true)
+  wire(8, (1.7, 5.0), (1.7, 7.7), (-2.6, 7.7), (-2.6, 7.0))
+  lbl(8, (-0.3, 7.7), [PC 存入 mepc])
+  wire(8, (-1.6, 5.75), (0, 5.75)); lbl(8, (-1.0, 5.75), [mepc])
+  wire(8, (-1.6, 5.35), (0, 5.35)); lbl(8, (-1.0, 5.35), [mtvec], anchor: "north")
 })

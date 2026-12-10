@@ -4,6 +4,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 R=$(git rev-parse --show-toplevel)
 T="typst compile --root $R --font-path $R/.fonts"
-for h in none add lw sw beq; do $T --input hl=$h datapath.typ datapath-$h.svg; done
-$T statemachine.typ statemachine.svg
-$T timing.typ timing.svg
+for s in 0 1 2 3 4 5 6 7 8; do $T --input stage=$s datapath.typ datapath-$s.svg; done
+for f in R I S B J; do $T --input fmt=$f format.typ format-$f.svg; done
+for f in framework microcode timing; do $T $f.typ $f.svg; done
