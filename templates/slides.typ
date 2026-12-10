@@ -82,7 +82,7 @@
       author: none, date: none, institution: none),
     config-common(new-section-slide-fn: toc-slide.with(meta)))
   set text(font: sans, size: 20pt, lang: "zh", region: "cn")
-  show raw: set text(font: mono)
+  show raw: set text(font: mono, ligatures: false, features: (calt: 0))
   // 代码块默认 16pt；比页宽还宽时缩小字号（不小于 9pt）。并排、上下版式里的代码由 fit-in 整体缩放。
   show raw.where(block: true): it => layout(size => {
     let m = measure(block(text(size: 16pt, it)))

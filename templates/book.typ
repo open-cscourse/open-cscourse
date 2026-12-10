@@ -22,7 +22,7 @@
   set page(paper: "a4", margin: (inside: 2.4cm, outside: 2cm, top: 2.4cm, bottom: 2.2cm))
   set text(font: serif, size: 10.5pt, lang: "zh", region: "cn", fill: ink)
   set par(justify: true, leading: 0.8em, first-line-indent: (amount: 2em, all: true))
-  show raw: set text(font: mono, size: 8.6pt)
+  show raw: set text(font: mono, size: 8.6pt, ligatures: false, features: (calt: 0))
   show raw.where(block: true): it => block(width: 100%, fill: rgb("#F4F6F8"), inset: 0.8em, radius: 3pt,
     stroke: (left: 2pt + accent.lighten(40%)), it)
   show strong: set text(font: sans, weight: "medium", fill: accent.darken(25%))
