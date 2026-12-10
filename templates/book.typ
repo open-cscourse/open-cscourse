@@ -61,6 +61,7 @@
       show outline.entry.where(level: 4): set text(weight: "regular")
       move(dx: (r - l) / 2, align(center, block(width: 82%, align(left,
         outline(title: none, target: sel, indent: 1.5em)))))
+      v(1.6cm)   // 简明版的章开场白排在本章目录下面，留出距离
     }
   }
   // 节：另起一页，这一页不排页眉，标题上移到页眉的位置
