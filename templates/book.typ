@@ -66,6 +66,7 @@
   // 节：另起一页，这一页不排页眉，标题上移到页眉的位置
   show heading.where(level: 3): it => {
     pagebreak(weak: true)
+    hcount.update(())   // 简明版的节下面直接是各部分，没有小节，也要在这里清零
     v(-1.0cm)
     block(above: 0em, below: 1.2em, {
       text(size: 17pt, weight: "medium", fill: accent, sec-title(it.body))
