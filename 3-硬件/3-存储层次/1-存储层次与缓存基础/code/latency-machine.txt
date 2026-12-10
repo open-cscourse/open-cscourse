@@ -1,0 +1,6 @@
+latency.csv 的测量环境（2026 年 12 月 10 日，程序为 chase.c，用 taskset -c 0 绑定在一个逻辑核上运行）：
+处理器      Intel Xeon 2.20 GHz（CPU family 6, model 79，Broadwell 架构），KVM 虚拟机中的 4 个逻辑核
+一级数据缓存  每核 32 KiB
+二级缓存      每核 256 KiB
+三级缓存      lscpu 报告 55 MiB，由整个物理处理器上的所有租户共享
+系统          Linux 6.12.121，gcc 14.2.0，编译命令 gcc -std=c11 -O2 chase.c
