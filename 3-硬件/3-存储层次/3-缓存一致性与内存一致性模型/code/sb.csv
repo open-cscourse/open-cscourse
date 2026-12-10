@@ -1,0 +1,16 @@
+variant,trial,iterations,both_zero
+relaxed,0,400000,3975
+relaxed,1,400000,3590
+relaxed,2,400000,2547
+relaxed,3,400000,5576
+relaxed,4,400000,5862
+fence,0,400000,0
+fence,1,400000,0
+fence,2,400000,0
+fence,3,400000,0
+fence,4,400000,0
+seq_cst,0,400000,0
+seq_cst,1,400000,0
+seq_cst,2,400000,0
+seq_cst,3,400000,0
+seq_cst,4,400000,0
