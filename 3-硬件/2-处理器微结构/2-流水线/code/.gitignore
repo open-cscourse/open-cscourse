@@ -1,0 +1,4 @@
+p[0-9]
+single
+single-trap
+__pycache__/
