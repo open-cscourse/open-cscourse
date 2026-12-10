@@ -291,7 +291,7 @@ $taskId = taskIdZ \cdot taskDimY \cdot taskDimX + taskIdY \cdot taskDimX + taskI
     - CUDA 的 thread 是标量粒度
 - 这个粒度差是后面 SIMT / DSA 讨论的根源
 
-## 「存疑」clusterDim 的定义
+## “存疑”clusterDim 的定义
 
 - 多数材料：本次 Kernel 启动所需的簇数（UNIONn 的 n）
 - 另有一处表格写作"芯片内的 Cluster 个数"
@@ -639,7 +639,7 @@ cnrtNotifierDuration(st, et, &latency);
     - 常用在软件流水循环末尾
 - `__sync()`：核内所有指令队列
 
-## 「存疑」流水线条数
+## “存疑”流水线条数
 
 - 编程模型视角：IO / Move / Compute / Scalar 四条流
 - 硬件视角（MLUv3 MLU Core）：三类并行指令队列

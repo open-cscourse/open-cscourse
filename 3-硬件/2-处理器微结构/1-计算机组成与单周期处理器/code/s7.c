@@ -2,14 +2,14 @@
 
 enum { IMM_I, IMM_S, IMM_B, IMM_J };       // ImmSel
 enum { WB_ALU, WB_MEM, WB_PC4 };           // WBSel
-enum { ALU_ADD, ALU_FUNCT };               // ALUSel：固定做加法 / 由 funct7 决定加或减
+enum { ALU_ADD, ALU_FUNCT };               // ALUSel 选择固定做加法，或由 funct7 决定加减
 
-typedef struct {                           // 一条微指令 = 一组控制信号
+typedef struct {                           // 一条微指令就是一组控制信号
   unsigned immsel : 2, asel : 1, bsel : 1, alusel : 1,
            memrw : 1, regwen : 1, wbsel : 2, branch : 1, jump : 1;
 } Ctrl;
 
-static const Ctrl rom[128] = {             // 控制存储器：以 7 位操作码为地址
+static const Ctrl rom[128] = {             // 控制存储器，以 7 位操作码为地址
   //         immsel  asel bsel alusel     memrw regwen wbsel   branch jump
   [0x33] = { IMM_I,  0,   0,   ALU_FUNCT, 0,    1,     WB_ALU, 0,     0 },  // add, sub
   [0x13] = { IMM_I,  0,   1,   ALU_ADD,   0,    1,     WB_ALU, 0,     0 },  // addi
@@ -21,7 +21,7 @@ static const Ctrl rom[128] = {             // 控制存储器：以 7 位操作�
 
 void step(void) {
   uint32_t inst = imem[pc / 4];
-  Ctrl c = rom[BITS(inst, 6, 0)];          // 控制：查表
+  Ctrl c = rom[BITS(inst, 6, 0)];          // 查控制存储器
 
   // 以下全是数据通路，只按 c 里的控制信号做选择
   uint32_t rd  = BITS(inst, 11, 7);

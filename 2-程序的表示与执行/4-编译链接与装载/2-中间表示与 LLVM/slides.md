@@ -5,7 +5,7 @@
 - 小节 1 已给出三段式与 $m + n$ 的理由，IR 只是一个接口名字
 - 本小节补 IR 的内容本身：三地址码与 SSA、LLVM 架构、IR 结构、Pass
 - 优化算法与后端代码生成：小节 3
-- 计算图层面的 IR：「AI编译器」各节
+- 计算图层面的 IR：“AI编译器”各节
 
 ## 什么是中间表示
 
@@ -45,7 +45,7 @@
 - 语义：按控制流实际从哪条前驱边进来选源值（多路选择器）
 - 插在哪里？算**支配边界**（dominance frontier），再对新 φ 重复到不动点
 - φ 不是机器指令：寄存器分配前消解成前驱块末尾的拷贝
-- 交叉引用：「AI编译器／数据流分析基础与代数简化」
+- 交叉引用：“AI编译器／数据流分析基础与代数简化”
 
 ## LLVM 架构：组件独立与库化
 
@@ -66,7 +66,7 @@
 - 今天只是品牌：LLVM IR、Clang、lld、LLDB、libc++、MLIR……
 - 许可证：9.0.0 起由 BSD 改为带 LLVM 附加条款的 Apache 2.0
 - 建立在 LLVM 上：Julia（JIT）、XLA → JAX、TVM、Rust、Swift、Modular
-- Chris Lattner：「编译器的黄金时代」
+- Chris Lattner：“编译器的黄金时代”
 
 ## 工具链实践
 
@@ -80,10 +80,10 @@ clang hello.s -o hello                  # 汇编 + 链接
 clang -ccc-print-phases hello.c         # 查看阶段树
 ```
 
-- `-S` 管「停在汇编层」，`-emit-llvm` 管「汇编语言是 IR」
+- `-S` 管“停在汇编层”，`-emit-llvm` 管“汇编语言是 IR”
 - 阶段树：`input` → `preprocessor` → `compiler`(ir) → `backend`(assembler)
     → `assembler`(object) → `linker`(image) → `bind-arch`
-- 这里的 `backend` 就是「IR → 汇编文本」，不是「后端优化」
+- 这里的 `backend` 就是“IR → 汇编文本”，不是“后端优化”
 
 ## LLVM IR 的三种等价形式与语法
 
@@ -92,7 +92,7 @@ clang -ccc-print-phases hello.c         # 查看阶段树
 - `define` 定义函数，`declare` 只给原型；类型显式：`i32`、`align 4`
 - `alloca` 栈槽，`store`/`load` 读写，`add`/`mul`/`srem` 运算，`ret` 返回
 - `icmp eq/slt …` → `i1`；`br i1 %c, label %a, label %b` / `br label %c`
-- 于是 `if`/`while`/`for` 都只是「跳转 + 分支」
+- 于是 `if`/`while`/`for` 都只是“跳转 + 分支”
     - 循环常呈现为 `while.cond` / `while.body` / `while.end`
 - 地址计算统一交给 `getelementptr`
 
@@ -113,7 +113,7 @@ clang -ccc-print-phases hello.c         # 查看阶段树
 - `Function`：签名、参数、基本块列表、属性（`isDeclaration()`、`arg_begin()`）
 - `BasicBlock`：一串指令，必须以终结指令结尾（`getTerminator()`）
 - `Instruction`：运算原子（`getOpcode()`、`op_begin()`、`isTerminator()`）
-- 存疑：有资料称「内存模型基于基本块、每块有自己的内存空间」，不成立
+- 存疑：有资料称“内存模型基于基本块、每块有自己的内存空间”，不成立
     - IR 里内存只能经指针 `load`/`store`；`alloca` 分的是栈帧槽位
 
 ## Pass 是什么
@@ -128,12 +128,12 @@ clang -ccc-print-phases hello.c         # 查看阶段树
 
 ## Pass 的依赖、粒度与运行
 
-- 显式依赖：「我需要某项分析」，PassManager 自动排在前面
-- 隐式依赖：「我要求 IR 已是某种形态」（已 mem2reg、循环已简化）
+- 显式依赖：“我需要某项分析”，PassManager 自动排在前面
+- 隐式依赖：“我要求 IR 已是某种形态”（已 mem2reg、循环已简化）
     - 无法自动推导，必须人工排好顺序
 - 粒度：`ModulePass`（限制最少）、`FunctionPass`（最常用），另有循环、CGSCC
 - 过时说法：`BasicBlockPass` 已被移除
 - 新 PassManager：实现 `run(IR 单元&, AnalysisManager&)`，返回 `PreservedAnalyses`
 - `-O1`/`-O2`/`-Os` 就是预置流水线（见小节 3）；`opt -passes='...'` 手工指定
-- 来源错误：`adce` 是转换 Pass；「合并重复全局常量」的 Pass 名是 `constmerge`
-- 图级 Pass：见「AI编译器／图级优化的基本 Pass」
+- 来源错误：`adce` 是转换 Pass；“合并重复全局常量”的 Pass 名是 `constmerge`
+- 图级 Pass：见“AI编译器／图级优化的基本 Pass”

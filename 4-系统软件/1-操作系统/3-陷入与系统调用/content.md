@@ -58,7 +58,7 @@ MIT 6.1810 的 syscall 实验里有一个很说明问题的练习：实验版 xv
 3. **修改虚拟内存映射**，也就是改写页表和页表基址寄存器（RISC-V 的 `satp`、x86 的 `CR3`）。程序之间的隔离最终靠页表落实，所以改页表必须是特权操作——否则用户程序只要给自己加一条映射就能看到别人的内存。
 4. **放弃超能力**，即主动切换回用户态并跳转到用户代码。
 
-反过来看用户态被禁止的事情就是：改页表基址、关中断、直接和硬件打交道、写内核内存。另外要注意，单有双模式是不够的：双模式能阻止用户程序执行危险指令，但阻止不了它用普通的 load/store 读写别人的内存——那需要地址转换机制配合。特权级与硬件保护机制本身的细节（RISC-V 特权级定义、x86 的 CPL/DPL、页表项中的权限位）在「指令集与汇编/特权级与硬件保护」里展开，这里只用到结论。
+反过来看用户态被禁止的事情就是：改页表基址、关中断、直接和硬件打交道、写内核内存。另外要注意，单有双模式是不够的：双模式能阻止用户程序执行危险指令，但阻止不了它用普通的 load/store 读写别人的内存——那需要地址转换机制配合。特权级与硬件保护机制本身的细节（RISC-V 特权级定义、x86 的 CPL/DPL、页表项中的权限位）在“指令集与汇编/特权级与硬件保护”里展开，这里只用到结论。
 
 ### 受控的入口：只能从陷入进内核
 
@@ -103,7 +103,7 @@ MIT 6.1810 的 syscall 实验里有一个很说明问题的练习：实验版 xv
 
 这一层包装有三重价值。第一是**好用**：`FILE*` 加缓冲区远比裸 `write` 方便。第二是**可移植**：`fwrite()` 在 Linux 上包装 `write()`，在 Windows 上包装 `WriteFile()`；如果应用程序直接调用 `WriteFile()`，换到 Linux 上连链接都过不去。第三是**性能**：缓冲是批处理（batching）的典型应用，用一个 1024 字节的缓冲区就能把 1024 次系统调用变成 1 次。顺便解释一个老生常谈的调试经验——用 `printf` 调试时要加 `\n`，因为没有 `\n` 时字符可能还躺在用户态缓冲区里，程序一崩溃就全丢了。
 
-但要注意，标准库**不只是**系统调用的封装。`strcpy`、`qsort`、字符串格式化这些纯计算的功能根本不需要内核；`setjmp`/`longjmp`、变参处理、动态链接的跳板代码这些"角落"必须用机器级的手法实现，和系统调用无关。关于 C 标准库自身的结构、`errno` 的语义、`setjmp`/`longjmp` 的实现，见「程序设计语言与运行时/C 标准库：输入输出、错误处理与长跳转」。
+但要注意，标准库**不只是**系统调用的封装。`strcpy`、`qsort`、字符串格式化这些纯计算的功能根本不需要内核；`setjmp`/`longjmp`、变参处理、动态链接的跳板代码这些"角落"必须用机器级的手法实现，和系统调用无关。关于 C 标准库自身的结构、`errno` 的语义、`setjmp`/`longjmp` 的实现，见“程序设计语言与运行时/C 标准库：输入输出、错误处理与长跳转”。
 
 构建一个运行时环境的过程可以反过来看成逐层搭建：最底下是一段内联汇编，把参数放进寄存器再执行陷入指令；在它之上包一个 `_syscall_()` 函数；再上面是 `write`、`read` 这类系统级 I/O 库函数；再上面是一个完整的 C 库（例如嵌入式用的 Newlib，它对运行时环境的要求极低，很适合配一个简陋的内核）；最上面才是多媒体库、游戏引擎这些东西。每一层只依赖下一层，于是最上层的应用程序可以完全不含机器相关的代码。
 
@@ -511,11 +511,11 @@ PC         <- SR[mtvec]
 ## 参考来源
 
 - MIT 6.1810 / 6.828 *Operating System Engineering*：Lecture "OS design"、Lecture "System Call Entry/Exit"、Lecture "Device drivers, interrupts"、Lecture "O/S overview"、2017 年 Lecture "Shell & OS organization"、2005 年 Lecture "x86 interrupts and exceptions"；Lab: system calls、Lab: page tables（2020 与 2026 两版）、6.828 Lab 3: User Environments and Exception Handling
-- 南京大学《操作系统：设计与实现》：「应用视角的操作系统」、「系统调用指令」、「C 标准库和实现」、「xv6 代码导读」、「Xv6 上下文切换」、「上下文切换」等讲
-- 南京大学《计算机系统基础》实验（ICS PA）：PA3「异常控制流」中的异常响应机制、CTE 抽象、用户程序与系统调用，PA4 中的分时多任务、内核栈与用户栈、errno 与 `execvp`
+- 南京大学《操作系统：设计与实现》：“应用视角的操作系统”、“系统调用指令”、“C 标准库和实现”、“xv6 代码导读”、“Xv6 上下文切换”、“上下文切换”等讲
+- 南京大学《计算机系统基础》实验（ICS PA）：PA3“异常控制流”中的异常响应机制、CTE 抽象、用户程序与系统调用，PA4 中的分时多任务、内核栈与用户栈、errno 与 `execvp`
 - UC Berkeley CS162 *Operating Systems and Systems Programming*：Lecture 2–4（四个基本概念、双模式运行、基址界限、三类用户/内核态转移、安全的内核入口、独立内核栈、中断控制器与中断向量表、libc 与系统调用）；Project 1 "User Programs" 的 Argument Passing、Process Control Syscalls、File Operation Syscalls 三项任务
 - UC Berkeley CS61C *Great Ideas in Computer Architecture*：Lecture 22–23（监管态的四项特权、陷入作为唯一入口、系统调用、上下文切换与调度时机）
 - CMU 15-213 *Introduction to Computer Systems*：Lecture "Processes"、Lecture "Exceptional Control Flow"、Recitation 9（x86-64 `syscall` 的传参约定与负 errno 返回、`errno` 与 `strerror`、错误处理包装函数）
 - Stanford CS110 *Principles of Computer Systems*：Lecture "Understanding System Calls"（含 2019、2021、2022 多版）、2013 年 Virtual Memory 讲义（内核空间与内核栈、系统调用的调用返回模型、`%rax` 与 errno 的约定）
-- 哈尔滨工业大学《操作系统》实验：实验三「系统调用」（在 Linux 0.11 中添加 `iam`/`whoami`、`int 0x80` 与 `sys_call_table` 分发、`get_fs_byte`/`put_fs_byte`、errno）；配套读物《Linux 内核完全注释》第 5 章（任务内核态堆栈与用户态堆栈之间的切换、TSS 的 `ss0`/`esp0`）
+- 哈尔滨工业大学《操作系统》实验：实验三“系统调用”（在 Linux 0.11 中添加 `iam`/`whoami`、`int 0x80` 与 `sys_call_table` 分发、`get_fs_byte`/`put_fs_byte`、errno）；配套读物《Linux 内核完全注释》第 5 章（任务内核态堆栈与用户态堆栈之间的切换、TSS 的 `ss0`/`esp0`）
 - "一生一芯"（ysyx）讲义：异常处理机制与 CTE、系统调用与 SBI 调用、指令模拟与 `mtime` 重定向、不对齐访存处理、运行时环境的分层构建（内联汇编 → 系统级 I/O → Newlib → 多媒体库）

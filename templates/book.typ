@@ -65,7 +65,7 @@
     text(size: 18pt, fill: white.transparentize(15%), font: sans, subtitle)
     v(1fr)
     line(length: 6cm, stroke: 2pt + white)
-    text(size: 11pt, fill: white, font: sans)[开源知识库 · github.com/open-cscourse/open-cscourse]
+    text(size: 11pt, fill: white, font: sans)[开源知识库　github.com/open-cscourse/open-cscourse]
   }))
   {
     show outline.entry.where(level: 1): it => { v(0.8em); strong(it) }

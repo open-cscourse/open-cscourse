@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 MAX_BYTES=${MAX_BYTES:-300000}
 ./scripts/fetch_fonts.sh >/dev/null
 
-compile() {  # compile <markdown> <title> <subtitle>
+compile() {  # compile <markdown>；封面与目录页的信息来自 assemble_slides.py 生成的 -meta.typ
   local src=$1 base="${1%.md}" name
   name=$(basename "$base")
   ./scripts/md2typ.sh "$src" "$base-body.typ"
@@ -19,14 +19,15 @@ for i, l in enumerate(L):
         j = i + 1
         while j < len(L) and (not L[j].strip() or re.fullmatch(r'<[^>]*>', L[j].strip())): j += 1
         if j == len(L) or L[j].startswith('='):
-            out.append('#focus-slide[' + l[3:] + ']'); continue
+            out.append('#focus-slide[#metadata[' + l[3:] + ']<oc-topic>' + l[3:] + ']'); continue
     out.append(l)
 hdr = '#import "@preview/touying:0.8.0": *\n#import themes.metropolis: *\n#import "/templates/style.typ": *\n'
 open(p, 'w', encoding='utf-8').write(hdr + '\n'.join(out))
 PY
   cat > "$base.typ" <<TYP
 #import "/templates/slides.typ": *
-#show: deck.with(title: [$2], subtitle: [$3])
+#import "$name-meta.typ": meta
+#show: deck.with(meta: meta)
 #include "$name-body.typ"
 TYP
   typst compile --root . --font-path .fonts "$base.typ" "$base.pdf"
@@ -37,7 +38,7 @@ python3 scripts/assemble_slides.py "$1"
 src=$(ls build/slides/"$1"-*.md)
 name=$(basename "${src%.md}")
 if [ "$(wc -c < "$src")" -le "$MAX_BYTES" ]; then
-  compile "$src" "${name#*-}" "OPEN CSCOURSE · $1"
+  compile "$src"
 else
   echo "$src 超过 $MAX_BYTES 字节，按小节分别编译"
   rm "$src"
@@ -48,6 +49,6 @@ print(' '.join(str(r[5]) for r in walk() if f'{r[1]}.{r[3]}' == '$1' and r[7] an
     python3 scripts/assemble_slides.py "$1" "$u" >/dev/null
     s=$(ls build/slides/"$1.$u"-*.md)
     n=$(basename "${s%.md}")
-    compile "$s" "${n#*-}" "OPEN CSCOURSE · $1.$u"
+    compile "$s"
   done
 fi

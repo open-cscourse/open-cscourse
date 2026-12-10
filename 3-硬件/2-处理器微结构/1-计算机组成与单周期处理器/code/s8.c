@@ -2,15 +2,15 @@
 
 enum { IMM_I, IMM_S, IMM_B, IMM_J };       // ImmSel
 enum { WB_ALU, WB_MEM, WB_PC4 };           // WBSel
-enum { ALU_ADD, ALU_FUNCT };               // ALUSel：固定做加法 / 由 funct7 决定加或减
+enum { ALU_ADD, ALU_FUNCT };               // ALUSel 选择固定做加法，或由 funct7 决定加减
 
-typedef struct {                           // 一条微指令 = 一组控制信号
-  unsigned valid : 1, sys : 1,             // 新增：是否合法指令；是否 SYSTEM 类指令
+typedef struct {                           // 一条微指令就是一组控制信号
+  unsigned valid : 1, sys : 1,             // 新增两列，标记合法指令和 SYSTEM 类指令
            immsel : 2, asel : 1, bsel : 1, alusel : 1,
            memrw : 1, regwen : 1, wbsel : 2, branch : 1, jump : 1;
 } Ctrl;
 
-static const Ctrl rom[128] = {             // 控制存储器：以 7 位操作码为地址
+static const Ctrl rom[128] = {             // 控制存储器，以 7 位操作码为地址
   //        valid、sys、immsel、asel、bsel、alusel、memrw、regwen、wbsel、branch、jump
   [0x33] = { 1, 0, IMM_I, 0, 0, ALU_FUNCT, 0, 1, WB_ALU, 0, 0 },  // add, sub
   [0x13] = { 1, 0, IMM_I, 0, 1, ALU_ADD,   0, 1, WB_ALU, 0, 0 },  // addi
@@ -23,7 +23,7 @@ static const Ctrl rom[128] = {             // 控制存储器：以 7 位操作�
 
 uint32_t mepc, mcause, mtvec;              // 控制状态寄存器（CSR）
 
-static void trap(uint32_t cause) {         // 进入异常：记下现场，跳到处理程序
+static void trap(uint32_t cause) {         // 进入异常时记下现场，跳到处理程序
   mepc = pc;
   mcause = cause;
   pc = mtvec;
@@ -31,16 +31,16 @@ static void trap(uint32_t cause) {         // 进入异常：记下现场，跳�
 
 void step(void) {
   uint32_t inst = imem[pc / 4];
-  Ctrl c = rom[BITS(inst, 6, 0)];          // 控制：查表
-  if (!c.valid) { trap(2); return; }       // 非法指令：本条指令不改变任何其他状态
+  Ctrl c = rom[BITS(inst, 6, 0)];          // 查控制存储器
+  if (!c.valid) { trap(2); return; }       // 非法指令不改变任何其他状态
   if (c.sys) {                             // SYSTEM 类指令再按其余字段细分
     uint32_t csr = BITS(inst, 31, 20);
     uint32_t rd = BITS(inst, 11, 7), rs1 = BITS(inst, 19, 15);
     uint32_t *r = csr == 0x305 ? &mtvec : csr == 0x341 ? &mepc
                 : csr == 0x342 ? &mcause : 0;  // csrrw 要读写的 CSR
     if (inst == 0x00000073) trap(11);                  // ecall
-    else if (inst == 0x30200073) pc = mepc;            // mret：回到 mepc
-    else if (BITS(inst, 14, 12) == 1 && r) {           // csrrw：交换 CSR 与寄存器
+    else if (inst == 0x30200073) pc = mepc;            // mret 返回 mepc
+    else if (BITS(inst, 14, 12) == 1 && r) {           // csrrw 交换 CSR 与寄存器
       uint32_t old = *r;
       *r = x[rs1];
       if (rd != 0) x[rd] = old;

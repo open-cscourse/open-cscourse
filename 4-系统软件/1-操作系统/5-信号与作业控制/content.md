@@ -4,7 +4,7 @@
 
 信号是异常控制流（exceptional control flow）在软件层的延伸：内核在应用程序的控制流里强行插入一次函数调用，执行完再回到原处。这个机制极其有用——没有它，Shell 根本没法实现作业控制——但它也是 UNIX 设计里最容易写错的部分之一，因为处理函数与主流程**真正并发**，却共享同一份全局数据，而且信号本身还会丢失、会合并、会在最糟糕的时刻到达。
 
-本小节分三步讲：先把信号机制本身讲清楚（怎么产生、怎么投递、处理函数怎么写才安全）；再讲由信号带来的竞争与同步问题（屏蔽、原子等待、定时信号）；最后用一个完整的 Shell 把前面所有东西串起来，讲会话、进程组、终端控制与前后台切换。关于进程创建与回收本身（`fork`、`execve`、`wait` 与僵尸进程），见「进程」；关于异常与陷入的硬件机制，见「陷入与系统调用」；关于文件描述符表与管道的内部结构，见「文件系统接口与实现」。
+本小节分三步讲：先把信号机制本身讲清楚（怎么产生、怎么投递、处理函数怎么写才安全）；再讲由信号带来的竞争与同步问题（屏蔽、原子等待、定时信号）；最后用一个完整的 Shell 把前面所有东西串起来，讲会话、进程组、终端控制与前后台切换。关于进程创建与回收本身（`fork`、`execve`、`wait` 与僵尸进程），见“进程”；关于异常与陷入的硬件机制，见“陷入与系统调用”；关于文件描述符表与管道的内部结构，见“文件系统接口与实现”。
 
 ## 信号机制（Signals）
 
@@ -589,7 +589,7 @@ int sigreturn(void);
 - 触发之后要**重新武装**计数器，才能周期性触发。
 - 必须**防止重入**：处理函数还没返回就再次触发是不允许的，内核要记一个"处理中"的状态。
 
-这个实验把前面讲的所有抽象概念都落到了地上：信号为什么必须由接收方在返回用户态时投递、为什么要保存和恢复完整上下文、为什么要防重入、`sigreturn` 到底在干什么。它本质上是在用户态实现了一个原始的中断/缺页处理框架，同样的技术可以用来在应用层处理缺页。关于陷入帧、`usertrap` 与特权级切换的细节，见「陷入与系统调用」。
+这个实验把前面讲的所有抽象概念都落到了地上：信号为什么必须由接收方在返回用户态时投递、为什么要保存和恢复完整上下文、为什么要防重入、`sigreturn` 到底在干什么。它本质上是在用户态实现了一个原始的中断/缺页处理框架，同样的技术可以用来在应用层处理缺页。关于陷入帧、`usertrap` 与特权级切换的细节，见“陷入与系统调用”。
 
 ## Shell与作业控制（Shells and Job Control）
 
@@ -636,7 +636,7 @@ void eval(char *cmdline) {
 
 **`exec` 失败后子进程必须退出。** 如果 `execve` 返回了，说明它失败了（成功就永不返回）。此时子进程还在执行 Shell 的代码，如果让它 `return`，它就会回到 `main` 的循环里去——于是你有了两个 Shell 在抢同一个终端的输入。必须 `exit`。
 
-**`fork`/`exec` 分开是整个设计的关键。** 看起来很浪费——`fork` 复制一份地址空间，`exec` 立刻把它丢掉。为什么不提供一个 `forkexec(path, argv, fd0, fd1)` 一步到位？因为 `fork` 与 `exec` 之间那个"既是子进程、又还在跑 Shell 的代码"的窗口，是唯一能让子进程**替自己**把运行环境布置好的地方：在这里重定向文件描述符、在这里 `setpgid` 换进程组、在这里恢复信号屏蔽集和处置方式。而且一个固定签名的 `forkexec` 根本表达不了 `( cmd1 ; cmd2 ) | cmd3` 这种嵌套结构——那里的"子进程"要跑的不是一个可执行文件，而是 Shell 自己的一段逻辑。这两个调用也各有独立用途：只 `fork` 用于并行处理；只 `exec` 用于 `/bin/login` 换成 `/bin/sh` 这种"换个身份接着干"。代价是 `fork` 对大内存进程很慢（这促成了 `vfork`、`posix_spawn`、写时复制等一系列补救），相关讨论见「进程」。
+**`fork`/`exec` 分开是整个设计的关键。** 看起来很浪费——`fork` 复制一份地址空间，`exec` 立刻把它丢掉。为什么不提供一个 `forkexec(path, argv, fd0, fd1)` 一步到位？因为 `fork` 与 `exec` 之间那个"既是子进程、又还在跑 Shell 的代码"的窗口，是唯一能让子进程**替自己**把运行环境布置好的地方：在这里重定向文件描述符、在这里 `setpgid` 换进程组、在这里恢复信号屏蔽集和处置方式。而且一个固定签名的 `forkexec` 根本表达不了 `( cmd1 ; cmd2 ) | cmd3` 这种嵌套结构——那里的"子进程"要跑的不是一个可执行文件，而是 Shell 自己的一段逻辑。这两个调用也各有独立用途：只 `fork` 用于并行处理；只 `exec` 用于 `/bin/login` 换成 `/bin/sh` 这种"换个身份接着干"。代价是 `fork` 对大内存进程很慢（这促成了 `vfork`、`posix_spawn`、写时复制等一系列补救），相关讨论见“进程”。
 
 **路径查找。** `execve` 要求完整路径，所以一个只支持 `/usr/bin/wc` 的 Shell 是第一步；要支持直接敲 `wc`，就得实现路径解析：把环境变量 `PATH` 按 `:` 切开，依次拼上命令名去试，第一个存在且可执行的就是它。库函数 `execvp` 干的就是这件事（名字里的 `p` 就是 path），内部对每个候选路径调一次 `execve`，失败（`ENOENT`）就试下一个。Berkeley 的 Shell 作业特意禁止用 `execvp`，要求学生自己写一遍，目的就是让人明白这个"魔法"有多平凡。南大 ICS PA 从另一头验证同一件事：在自制操作系统上实现 `SYS_execve`，然后给自带的内建 Shell 用 `setenv("PATH", "/bin", 0)` 配上路径，再调 `execvp`——此时内核一侧必须在文件不存在时正确返回错误码（`ENOENT` 即 2），否则 `execvp` 的遍历逻辑就断了；库里还要把负的系统调用返回值取负存进 `errno` 并返回 `-1`。一条完整的错误码链路，少一环都不行。
 
@@ -688,7 +688,7 @@ echo a > x ; echo b > x          # x 里只有 b
 ( echo a ; echo b ) > x          # x 里有 a 和 b 两行
 ```
 
-第一行是两条独立的命令，各自 `open` 一次、各自 `O_TRUNC` 截断一次，第二次把第一次的结果冲掉了。第二行只 `open` 了一次，两个子进程**共享同一个打开文件描述**，也就共享同一个文件偏移量，于是第二次写接在第一次之后。打开文件表、描述符表与 v-node 表三层结构的细节，见「文件系统接口与实现」。
+第一行是两条独立的命令，各自 `open` 一次、各自 `O_TRUNC` 截断一次，第二次把第一次的结果冲掉了。第二行只 `open` 了一次，两个子进程**共享同一个打开文件描述**，也就共享同一个文件偏移量，于是第二次写接在第一次之后。打开文件表、描述符表与 v-node 表三层结构的细节，见“文件系统接口与实现”。
 
 ### 管道
 
@@ -744,7 +744,7 @@ void pipeline(char *argv1[], char *argv2[], pid_t pids[]) {
 - **必须先把整条流水线的进程全部启动，再去等任何一个。** 如果启动了第一个就 `waitpid` 等它，`cat big | wc -l` 会死锁：`cat` 把管道写满后阻塞，而读者还没被创建出来。
 - **Shell 要等整条流水线的所有进程**，而不是只等最后一个，否则别的会变成僵尸。
 
-顺带一提进程树的形状：xv6 的 `sh` 把 `ls | sort | tail -1` 解析成 `ls | (sort | tail -1)`，为管道的每一侧都 `fork` 一次，于是真正的进程树里会出现嵌套的 Shell 进程。这不是必须的（可以让某一侧直接在当前进程里 `runcmd` 而不 `fork`），但会改变可观察的行为——比如 `sleep 10 | echo hi` 什么时候返回。关于管道作为进程间通信手段的更多内容（包括与共享内存的对比），见「进程」。
+顺带一提进程树的形状：xv6 的 `sh` 把 `ls | sort | tail -1` 解析成 `ls | (sort | tail -1)`，为管道的每一侧都 `fork` 一次，于是真正的进程树里会出现嵌套的 Shell 进程。这不是必须的（可以让某一侧直接在当前进程里 `runcmd` 而不 `fork`），但会改变可观察的行为——比如 `sleep 10 | echo hi` 什么时候返回。关于管道作为进程间通信手段的更多内容（包括与共享内存的对比），见“进程”。
 
 ### 后台作业与作业表
 
@@ -841,7 +841,7 @@ int   tcsetpgrp(int fd, pid_t pgrp);        /* 设置终端 fd 的前台进程�
 
 伪终端还支持一些很有趣的应用。因为所有流出主设备的字符都经你的手，只要把它们连同时间戳记录下来，一个终端模拟器就变成了**录屏器**——`ttyrec` / `ttyplay` 就是这么实现的，回放的数据量比视频小好几个数量级。另一方面，如果不满足于字符，DEC 当年（VT200）就想到了 Sixel：一个字符编码一个 6 × 1 的像素开关列，颜色由调色板控制；今天 Kitty、Windows Terminal 等不少终端都支持它，于是可以在终端里直接显示图片。
 
-关于终端设备驱动本身（字符设备接口、行规程的实现、中断处理），见「设备驱动与输入输出」。
+关于终端设备驱动本身（字符设备接口、行规程的实现、中断处理），见“设备驱动与输入输出”。
 
 ## 参考来源
 
@@ -850,7 +850,7 @@ int   tcsetpgrp(int fd, pid_t pgrp);        /* 设置终端 fd 的前台进程�
 - CMU 15-213 / 18-613《Introduction to Computer Systems》：2026 秋 Lecture 16 "Processes and Multitasking"（Shell 的读取—求值循环与简单实现）、Lecture 17 "Exceptional Control Flow"（信号的发送与接收、待处理与屏蔽位向量、安全处理函数的六条准则、`sigsuspend`）、Lecture 23 "Synchronization: Advanced"（信号与同步）；Recitation 9 "Processes and Shells"、Recitation 10 "Shell Lab"；2015 秋 Lecture 15 "ECF: Signals"（可移植的 `Signal` 包装与 `sigaction`）；2002 春 Class 17 讲义（`alarm` 的周期性用法）；Shell Lab（CS:APP 3e 配套 `tsh` 实验）与 2010 秋 Process Lab（带超时的 `tgets` 谜题）。
 - Stanford CS 110《Principles of Computer Systems》：2021 秋 Lecture 9 "Pipes and Interprocess Communication II"（二元管道的实现与作业控制信号）、Lecture 10 "Introduction to Signals"、Lecture 11（安全处理函数、`sigprocmask` 与 `sigwait`、`setitimer` 定时调度）；2022 冬 Lecture 7 "waitpid and execvp"、Lecture 10/11 "Signals"、Lecture 12 "Signals and Virtual Memory"；2020 冬 Lecture 5 "Understanding execvp"、Lecture 6 "execvp, Pipes, Interprocess Communication"、Lecture 7 "Signals"、Lecture 8 "Race Conditions, Deadlock, Data Integrity"；2019 冬 Lecture 7 "Race Conditions, Deadlock, Data Integrity"；2021 冬 Lab 3 解答（用停止/继续信号实现屏障）、Lab 4 解答（`sigsuspend` 的两个死锁陷阱）、Assignment 3（`farm` 工作进程池）、Assignment 4（`stsh` 作业控制 Shell）；2021 夏 Lab 4（实现 `timeout`）；2020 冬 Practice Midterm 3 解答（`setpgid` 的竞态、处理函数的嵌套实验）。
 - UC Berkeley CS 162《Operating Systems and Systems Programming》：2026 秋 Lecture 4（进程管理 API 与常见 POSIX 信号、`sigaction` 示例）；Homework 2 "Shell" 的 Program Execution、Path Resolution、Pipes、Signal Handling 与前后台切换任务说明。
-- 南京大学《操作系统：设计与实现》（蒋炎岩）：2026 春第 8 讲「终端和 UNIX Shell」（键盘与终端的历史、Ctrl-C 的完整路径、会话与进程组、伪终端与终端模拟器、Shell 作为文本替换语言、来自 xv6 的零依赖 Shell、Shebang）；2024 春第 24.3 讲「终端和 Shell」（`setpgid`/`getpgid` 与控制终端、`kill` 系统调用、作业控制小结）。
+- 南京大学《操作系统：设计与实现》（蒋炎岩）：2026 春第 8 讲“终端和 UNIX Shell”（键盘与终端的历史、Ctrl-C 的完整路径、会话与进程组、伪终端与终端模拟器、Shell 作为文本替换语言、来自 xv6 的零依赖 Shell、Shebang）；2024 春第 24.3 讲“终端和 Shell”（`setpgid`/`getpgid` 与控制终端、`kill` 系统调用、作业控制小结）。
 - MIT 6.1810 / 6.828《Operating System Engineering》：2026 秋 Lab "Traps"（`sigalarm`/`sigreturn` 用户级定时器）；2017 秋 Lecture 4 "Shell & OS organization"（`sh.c` 作业讲评、`fork`/`exec` 分离的意义、重定向与管道的顺序问题）；2007 秋 Shells 讲座（Bourne shell 的演进、Plan 9 的 `rc` 与 `es`）；2005 秋 Lecture 10 "Interprocess communication"（UNIX V6 信号的实现与缺陷）。
 - 哈尔滨工业大学《操作系统》（李治军）配套阅读《Linux 内核完全注释（修正版 v3.0）》：第 8.8 节 `signal.c` 程序（忽略、捕获与默认处理三种方式，`signal` 与可靠的 `sigaction`，`task_struct` 中的 `signal`/`blocked`/`sigaction[32]` 字段，`do_signal()` 如何把信号句柄插入用户堆栈、栈上放了哪些值、`sa_restorer` 的来历）；第 7.1 节（`main.c` 与 `init()` 中会话的建立，7.1.3.3 小节关于进程组与会话的说明：管道命令构成进程组、退出登录结束整个会话、控制终端与前后台进程组）；第 8.7 节 `system_call.s`（`ret_from_sys_call` 中的信号识别时机、后台进程组读写终端引发 `SIGTTIN`/`SIGTTOU`）；`exit.c` 中的 `do_exit()`/`kill_session()`/`tell_father()` 与 `fork.c` 中的 `copy_process()`（信号位图、定时值与会话首领标志不被继承）。
 - 南京大学 ICS PA（一生一芯配套实验）2026 版讲义：3.5 节（实现 `SYS_execve`、NTerm 的内建 Shell 与命令解析）、4.1 节（带参数的 `execve`、用 `PATH` 环境变量配合 `execvp` 做路径查找、`errno` 与错误码的传递）。

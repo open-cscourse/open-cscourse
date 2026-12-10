@@ -467,7 +467,7 @@ int pivot_root(const char *new_root, const char *put_old);
 
 另一条路线是直接用现成发行版的根文件系统。做一个 riscv64 的 Debian 镜像可以完全在 x86 宿主上完成：`dd` 造一个空镜像，`cfdisk` 分出一个 rootfs 分区和一个 swap 分区，`losetup --partscan` 把镜像挂成 loop 设备，`mkfs.ext4` 和 `mkswap` 建文件系统，`mount` 挂上，然后用 `debootstrap --arch=riscv64` 把 Debian 基本系统装进去。关键在于装完之后要**进镜像**做配置——`chroot /mnt /bin/bash` 之所以能工作，是因为 `qemu-user-static` 配合 `binfmt_support` 让宿主内核在遇到 riscv64 可执行文件时自动用用户态模拟器去跑它。在里面 `apt-get install` 装上 systemd、gcc、网络工具，写好 `/etc/fstab` 的 swap 条目，退出、`umount`、`losetup -d`。这个镜像就可以交给模拟器（例如 NEMU 的 SD 卡设备）去启动了；在一台当时主流的桌面 CPU 上，大约 90 秒能看到 Debian 的登录提示符。两个很实际的注意事项：**镜像在未卸载的情况下不要再以可写方式打开**，否则会损坏；模拟器异常退出可能破坏崩溃一致性，需要用 `fsck` 修复。
 
-"一生一芯"课程的进阶阶段给出的路线图可以当成一张学习地图：先把 xv6-riscv 移植到自己的处理器上（把磁盘依赖改成 ramdisk），再配置一个尽可能小的 Linux、让一个 hello 程序当 `init`，然后实现时钟中断以支持分时多任务，再把 BusyBox 作为 rootfs 跑起来，最后尝试启动 RV32 Debian。这个顺序本身就是按"需要多少系统能力"排的：最小 Linux 只要能跑完初始化和一次 `execve`；BusyBox 要一套文件系统与进程相关的系统调用；Debian 还要定时器、完整特权级和足够的内存。「存疑」这份大纲只给出任务和方向，没有配套的详细讲义，具体实现细节需要自行探索。
+"一生一芯"课程的进阶阶段给出的路线图可以当成一张学习地图：先把 xv6-riscv 移植到自己的处理器上（把磁盘依赖改成 ramdisk），再配置一个尽可能小的 Linux、让一个 hello 程序当 `init`，然后实现时钟中断以支持分时多任务，再把 BusyBox 作为 rootfs 跑起来，最后尝试启动 RV32 Debian。这个顺序本身就是按"需要多少系统能力"排的：最小 Linux 只要能跑完初始化和一次 `execve`；BusyBox 要一套文件系统与进程相关的系统调用；Debian 还要定时器、完整特权级和足够的内存。“存疑”这份大纲只给出任务和方向，没有配套的详细讲义，具体实现细节需要自行探索。
 
 ### 教学内核与移植
 

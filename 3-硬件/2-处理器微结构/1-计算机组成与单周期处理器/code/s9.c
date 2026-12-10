@@ -33,7 +33,7 @@ static const MicroInst store[] = {             // 控制存储器
   [JAL]     = { 0, 0, A_OLDPC, B_IMM, IMM_J, ADD,   PC_ALU,   0, 0, WB_PC,   FETCH },
 };
 
-static const uint8_t dispatch[128] = {         // 分派表：操作码 -> 该指令的第一条微指令
+static const uint8_t dispatch[128] = {         // 分派表，由操作码查出该指令的第一条微指令
   [0x33] = R_EX, [0x13] = ADDI_EX, [0x03] = LW_ADDR,
   [0x23] = SW_ADDR, [0x63] = BEQ, [0x6f] = JAL,
 };
@@ -43,7 +43,7 @@ uint32_t ir, oldpc, ra, rb, aluout, mdr;       // 程序员看不见的中间寄
 
 void step(void) {
   MicroInst u = store[upc];
-  // ---- 组合部分：根据当前状态算出这一拍的各个值 ----
+  // ---- 组合部分，根据当前状态算出这一拍的各个值 ----
   uint32_t rd = BITS(ir, 11, 7), rs1 = BITS(ir, 19, 15), rs2 = BITS(ir, 24, 20);
   uint32_t imm =
     u.immsel == IMM_I ? SEXT(BITS(ir, 31, 20), 12) :
@@ -60,7 +60,7 @@ void step(void) {
   uint32_t memout = MEM(u.irwrite ? pc : aluout);   // 同一块存储器，地址来自 PC 或 ALUOut
   uint32_t next = u.next == DISPATCH ? dispatch[BITS(ir, 6, 0)] : u.next;
 
-  // ---- 时钟沿：所有状态同时更新 ----
+  // ---- 时钟沿到来，所有状态同时更新 ----
   if (u.memwrite) MEM(aluout) = rb;
   if (u.memread) mdr = memout;
   if (u.irwrite) { ir = memout; oldpc = pc; }

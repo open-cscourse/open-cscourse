@@ -24,6 +24,6 @@
   }
   let T = 800 * u
   line((T, 0.9), (T, -3.0), stroke: (paint: rgb("#C92A2A"), thickness: 1pt, dash: "dashed"))
-  content((T, 1.1), anchor: "south", text(size: 7pt, fill: rgb("#C92A2A"))[时钟周期 = 800 ps（由 lw 决定）])
+  content((T, 1.1), anchor: "south", text(size: 7pt, fill: rgb("#C92A2A"))[时钟周期为 800 ps，由 lw 决定])
   line((0, 0.9), (0, -3.0), stroke: 0.6pt + gray)
 })

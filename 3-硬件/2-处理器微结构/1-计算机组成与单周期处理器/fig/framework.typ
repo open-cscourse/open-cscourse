@@ -26,16 +26,16 @@
   }
   // 时钟
   line((2.2, -0.9), (2.2, 0), stroke: 0.9pt + ink, mark: m(ink))
-  content((2.35, -0.55), anchor: "west", text(size: 6.5pt)[时钟：每个上升沿，所有状态同时改写])
+  content((2.35, -0.55), anchor: "west", text(size: 6.5pt)[每个时钟上升沿，所有状态同时改写])
   // 组合逻辑内部，粗略画
   let blk(x, body) = {
     rect((x, 2.5), (x + 1.9, 3.7), radius: 0.12, stroke: 0.8pt + accent, fill: white)
     content((x + 0.95, 3.1), align(center, text(size: 7pt, body)))
   }
   blk(8.0, [取出\ PC 处的指令])
-  blk(10.4, [译码：\ 这是哪条指令])
+  blk(10.4, [译码，\ 判断指令类别])
   blk(12.8, [运算])
   blk(15.2, [算出\ 下一状态])
   for x in (9.9, 12.3, 14.7) { line((x, 3.1), (x + 0.5, 3.1), stroke: 0.8pt + accent, mark: m(accent)) }
-  content((12.5, 1.3), text(size: 6.5pt, fill: accent.darken(10%))[没有记忆：输出只取决于此刻的输入])
+  content((12.5, 1.3), text(size: 6.5pt, fill: accent.darken(10%))[组合逻辑没有记忆，输出只取决于此刻的输入])
 })

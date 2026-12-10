@@ -9,7 +9,7 @@
 // 真实硬件同样只看地址的低若干位。
 #define DMEM(a)         dmem[(a) / 4 % 1024]
 
-extern uint32_t pc, x[32];              // 状态：PC 与 32 个寄存器
-extern uint32_t imem[1024], dmem[1024]; // 状态：指令存储器与数据存储器（各 4 KiB）
+extern uint32_t pc, x[32];              // 状态元件 PC 与 32 个寄存器
+extern uint32_t imem[1024], dmem[1024]; // 状态元件指令存储器与数据存储器，各 4 KiB
 
 void step(void);                        // 执行一个时钟周期
