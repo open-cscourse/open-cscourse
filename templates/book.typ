@@ -78,14 +78,14 @@
     hcount.update(())
     block(above: 2.2em, below: 1em, text(size: 14pt, weight: "bold", fill: accent, sub-title(it.body)))
   }
-  // 小节内的各级标题：编号 1、1.1、1.1.1……，颜色由深到浅都用主题色
+  // 小节内的各级标题：编号 1.、1.1.、1.1.1.……，颜色由深到浅都用主题色
   show heading: it => if it.level < 5 { it } else {
     let k = it.level - 4
     hcount.step(level: k)
     let size = if k == 1 { 12pt } else if k == 2 { 11pt } else { 10.5pt }
     block(above: if k == 1 { 1.8em } else { 1.4em }, below: 0.7em,
       text(size: size, weight: "bold", fill: if k == 1 { accent.darken(15%) } else { accent.darken(35%) },
-        context { hcount.display((..n) => n.pos().slice(0, k).map(str).join(".")) } + h(0.6em) + it.body))
+        context { hcount.display((..n) => n.pos().slice(0, k).map(str).join(".") + ".") } + h(0.6em) + it.body))
   }
 
   // 页眉：页码在外侧，另一侧写当前的章和节；章首页和节首页不排页眉
