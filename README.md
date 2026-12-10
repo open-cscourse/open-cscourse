@@ -249,4 +249,8 @@ OPEN CSCOURSE 是围绕计算机系统导论（ICS）与智能计算系统的开
 
 ## 许可证
 
-见 [LICENSE](LICENSE)。
+- 正文、幻灯片和图片：[CC BY-NC-SA 4.0](LICENSE-CONTENT)（署名—非商业性使用—相同方式共享）。
+- 构建脚本和排版模板（`scripts/`、`templates/`、`.github/`）：[MIT](LICENSE-CODE)。
+- 书中引用的第三方图片保留原许可，图注写明来源，清单见 [FIGURES.md](FIGURES.md)。
+
+详见 [LICENSE](LICENSE)。
