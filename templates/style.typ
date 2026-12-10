@@ -20,7 +20,7 @@
   })
 #let keypoint(body) = callout("要点", accent, body)
 #let frontier(body) = callout("前沿", rgb("#6741D9"), body)
-#let seealso(body) = callout("参见", rgb("#495057"), body)
+#let seealso(body) = callout("参见", ink, body)
 #let caution(body) = callout("注意", rgb("#C92A2A"), body)
 
 // 表格：表头加底色，只画横线。书和幻灯片共用。

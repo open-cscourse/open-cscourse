@@ -12,7 +12,7 @@
   show strong: set text(font: sans, weight: "medium", fill: accent.darken(25%))
   show: styled-tables
   show table: set text(size: 9pt)
-  show figure.caption: set text(size: 9pt, fill: gray.darken(30%))
+  show figure.caption: set text(size: 9pt)
   show heading: set text(font: sans, fill: ink)
   show heading: set par(first-line-indent: 0pt)
 
@@ -49,7 +49,7 @@
     let here-chapters = query(heading.where(level: 2)).filter(x => x.location().page() == p)
     let before = query(heading.where(level: 2).before(here()))
     if before.len() > 0 and here-chapters.len() == 0 {
-      set text(size: 8.5pt, fill: gray.darken(20%), font: sans)
+      set text(size: 8.5pt, font: sans)
       if calc.even(p) [#p #h(1fr) #title] else [#before.last().body #h(1fr) #p]
       v(-0.6em)
       line(length: 100%, stroke: 0.4pt + gray.lighten(30%))
@@ -69,7 +69,7 @@
   }))
   {
     show outline.entry.where(level: 1): it => { v(0.8em); strong(it) }
-    outline(depth: 3, indent: 1.5em, title: [目录])
+    outline(depth: 4, indent: 1.5em, title: [目录])
   }
   body
 }

@@ -52,8 +52,8 @@
     } else { text(size: 7pt, name) }
     content((X(hi) + w / 2, 1.5), align(center, label))
     // 位号
-    content((X(hi) + 0.5, 2.45), text(size: 5.5pt, fill: gray.darken(30%), str(hi)))
-    if lo != hi { content((X(lo) + 0.5, 2.45), text(size: 5.5pt, fill: gray.darken(30%), str(lo))) }
+    content((X(hi) + 0.5, 2.45), text(size: 5.5pt, fill: ink, str(hi)))
+    if lo != hi { content((X(lo) + 0.5, 2.45), text(size: 5.5pt, fill: ink, str(lo))) }
     // 实例的每一位
     for i in range(lo, hi + 1) {
       rect((X(i), -1.0), (X(i) + 1, 0.0), fill: f, stroke: 0.4pt + gray)
