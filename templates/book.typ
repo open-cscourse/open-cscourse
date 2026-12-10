@@ -72,13 +72,19 @@
   show heading.where(level: 6): set text(size: 10.5pt, weight: "bold", fill: ink)
   show heading.where(level: 6): set block(above: 1.4em, below: 0.6em)
 
+  // 页眉：页码在外侧，另一侧写当前的章和节（节都从新页开始，所以本页起始的节就是当前节）
   set page(header: context {
     let p = counter(page).get().first()
-    let here-chapters = query(heading.where(level: 2)).filter(x => x.location().page() == p)
-    let before = query(heading.where(level: 2).before(here()))
-    if before.len() > 0 and here-chapters.len() == 0 {
+    let phys = here().page()
+    let upto(level) = query(heading.where(level: level)).filter(x => x.location().page() <= phys)
+    let chs = upto(2)
+    let on-chapter-page = chs.len() > 0 and chs.last().location().page() == phys
+    if chs.len() > 0 and not on-chapter-page {
+      let ch = chs.last()
+      let secs = upto(3).filter(x => x.location().page() >= ch.location().page())
+      let label = if secs.len() > 0 [#ch.body　#secs.last().body] else [#ch.body]
       set text(size: 8.5pt, font: sans)
-      if calc.even(p) [#p #h(1fr) #title] else [#before.last().body #h(1fr) #p]
+      if calc.even(p) [#p #h(1fr) #label] else [#label #h(1fr) #p]
       v(-0.6em)
       line(length: 100%, stroke: 0.4pt + gray.lighten(30%))
     }
