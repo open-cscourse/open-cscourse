@@ -8,24 +8,13 @@
 #import themes.metropolis: *
 #import "style.typ": *
 
-// 封面：深色底，左侧一条主题色竖条，右下角是淡色的大号节号；只写清楚这份幻灯片在全书中的位置
-#let cover(meta) = empty-slide(config: config-page(fill: ink, margin: 0pt))[
-  #place(left + top, rect(width: 0.55em, height: 100%, fill: accent))
-  #place(right + bottom, dx: -0.6em, dy: 0.55em,
-    text(size: 11em, weight: "bold", fill: white.transparentize(92%),
-      [#meta.chapter.at(0).#meta.section.at(0)]))
-  #place(left + top, dx: 2.6em, dy: 1.6em,
-    text(size: 0.85em, weight: "bold", fill: accent.lighten(35%), tracking: 0.12em)[OPEN CSCOURSE])
-  #place(left + horizon, dx: 2.6em, dy: -0.4em, block(width: 75%)[
-    #text(size: 0.9em, fill: white.transparentize(35%))[
-      #meta.part　第 #meta.chapter.at(0) 章　#meta.chapter.at(1)]
-    #v(0.9em)
-    #text(size: 1.05em, weight: "bold", fill: accent.lighten(35%))[第 #meta.section.at(0) 节]
-    #v(0.15em)
-    #text(size: 2.6em, weight: "bold", fill: white)[#meta.section.at(1)]
-    #v(0.5em)
-    #line(length: 3.2em, stroke: 2.5pt + accent.lighten(20%))
-  ])
+// 封面：白底居中两行字，第一行是书名，第二行是章节，只写清楚这份幻灯片在全书中的位置
+#let cover(meta) = empty-slide(config: config-page(fill: white))[
+  #set align(center + horizon)
+  #set text(fill: ink)
+  #text(size: 1.3em)[OPEN CSCOURSE　#meta.part]
+  #v(0.6em)
+  #text(size: 1.3em, weight: "bold")[第 #meta.chapter.at(0) 章　#meta.chapter.at(1)　第 #meta.section.at(0) 节　#meta.section.at(1)]
 ]
 
 // 每个小节开头的目录页：列出本节全部小节，当前小节用主题色并展开大纲，带页码和链接。
