@@ -20,25 +20,27 @@ def shift(text, by=3):
         if fence is None and re.match(r'#{1,6} ', line): line = '#' * by + line
         out.append(line)
     return '\n'.join(out)
-o, part, chap, sec = [], None, None, None
-for pname, ci, cn, si, sn, ui, un, d in walk():
-    if pname != part: part = pname; o += [f'# 第{CN[len([x for x in o if x.startswith("# ")])]}篇　{pname}', '']
-    if (ci, cn) != chap: chap = (ci, cn); o += [f'## 第 {ci} 章　{cn}', '']
-    if (ci, si) != sec:
-        sec = (ci, si); o += [f'### {ci}.{si}　{sn}', '']
-        r = f'{ROOT}/{ci}-{cn}/{si}-{sn}/README.md'
-        if os.path.exists(r):
-            body = open(r, encoding='utf-8').read().split('\n')
-            intro = [l for l in body[1:] if l.strip() and not l.startswith(('#', '|'))]
-            if intro: o += [intro[0], '']
-    if ui is None: o += ['（本节的小节尚未划分。）', '']; continue
-    o += [f'#### {ci}.{si}.{ui}　{un}', '']
-    c = f'{ROOT}/{d}/content.md'
-    if os.path.exists(c):
-        t = open(c, encoding='utf-8').read()
-        t = rebase(re.sub(r'\A#\s+.*\n', '', t), d)        # drop the 小节 title, the heading above replaces it
-        o += [shift(t).strip(), '']
-    else: o += ['（本小节正文待写。）', '']
-os.makedirs(f'{ROOT}/build', exist_ok=True)
-open(f'{ROOT}/build/book.md', 'w', encoding='utf-8').write('\n'.join(o) + '\n')
-print(f'{ROOT}/build/book.md', sum(1 for x in o if x.startswith('#### ')), '个小节')
+def main():
+    o, part, chap, sec = [], None, None, None
+    for pname, ci, cn, si, sn, ui, un, d in walk():
+        if pname != part: part = pname; o += [f'# 第{CN[len([x for x in o if x.startswith("# ")])]}篇　{pname}', '']
+        if (ci, cn) != chap: chap = (ci, cn); o += [f'## 第 {ci} 章　{cn}', '']
+        if (ci, si) != sec:
+            sec = (ci, si); o += [f'### {ci}.{si}　{sn}', '']
+            r = f'{ROOT}/{ci}-{cn}/{si}-{sn}/README.md'
+            if os.path.exists(r):
+                body = open(r, encoding='utf-8').read().split('\n')
+                intro = [l for l in body[1:] if l.strip() and not l.startswith(('#', '|'))]
+                if intro: o += [intro[0], '']
+        if ui is None: o += ['（本节的小节尚未划分。）', '']; continue
+        o += [f'#### {ci}.{si}.{ui}　{un}', '']
+        c = f'{ROOT}/{d}/content.md'
+        if os.path.exists(c):
+            t = open(c, encoding='utf-8').read()
+            t = rebase(re.sub(r'\A#\s+.*\n', '', t), d)        # drop the 小节 title, the heading above replaces it
+            o += [shift(t).strip(), '']
+        else: o += ['（本小节正文待写。）', '']
+    os.makedirs(f'{ROOT}/build', exist_ok=True)
+    open(f'{ROOT}/build/book.md', 'w', encoding='utf-8').write('\n'.join(o) + '\n')
+    print(f'{ROOT}/build/book.md', sum(1 for x in o if x.startswith('#### ')), '个小节')
+if __name__ == '__main__': main()

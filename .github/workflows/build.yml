@@ -24,6 +24,8 @@ jobs:
     outputs:
       sections: ${{ steps.list.outputs.sections }}
       any: ${{ steps.list.outputs.any }}
+      chapters: ${{ steps.list.outputs.chapters }}
+      anybrief: ${{ steps.list.outputs.anybrief }}
     steps:
       - uses: actions/checkout@v4
       - id: list
@@ -32,6 +34,10 @@ jobs:
           echo "sections=$s" >> "$GITHUB_OUTPUT"
           if [ "$s" = "[]" ]; then echo "any=no" >> "$GITHUB_OUTPUT"; else echo "any=yes" >> "$GITHUB_OUTPUT"; fi
           echo "$s"
+          c=$(python3 scripts/assemble_brief.py chapters)
+          echo "chapters=$c" >> "$GITHUB_OUTPUT"
+          if [ "$c" = "[]" ]; then echo "anybrief=no" >> "$GITHUB_OUTPUT"; else echo "anybrief=yes" >> "$GITHUB_OUTPUT"; fi
+          echo "$c"
 
   book:
     name: 全书 PDF
@@ -87,9 +93,63 @@ jobs:
           path: build/slides/*.pdf
           if-no-files-found: error
 
+  brief-book:
+    name: 简明版全书 PDF
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 pandoc、中文字体与 typst
+        run: |
+          for i in 1 2 3; do sudo apt-get update -qq && break; sleep 15; done
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+          curl -sSLo /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-1-amd64.deb"
+          sudo dpkg -i /tmp/pandoc.deb
+          pandoc --version | head -1
+          curl -sSLo /tmp/typst.tar.xz "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-x86_64-unknown-linux-musl.tar.xz"
+          tar -xf /tmp/typst.tar.xz -C /tmp
+          sudo install /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
+          typst --version
+      - name: 编译
+        run: ./scripts/build_brief.sh book
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brief-book
+          path: build/brief.pdf
+          if-no-files-found: error
+
+  brief-slides:
+    name: 简明版幻灯片 第 ${{ matrix.ch.id }} 章 ${{ matrix.ch.name }}
+    needs: prepare
+    if: needs.prepare.outputs.anybrief == 'yes'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ch: ${{ fromJSON(needs.prepare.outputs.chapters) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 pandoc、中文字体与 typst
+        run: |
+          for i in 1 2 3; do sudo apt-get update -qq && break; sleep 15; done
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+          curl -sSLo /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-1-amd64.deb"
+          sudo dpkg -i /tmp/pandoc.deb
+          pandoc --version | head -1
+          curl -sSLo /tmp/typst.tar.xz "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-x86_64-unknown-linux-musl.tar.xz"
+          tar -xf /tmp/typst.tar.xz -C /tmp
+          sudo install /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
+          typst --version
+      - name: 编译
+        run: ./scripts/build_brief.sh slides "${{ matrix.ch.id }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brief-slides-${{ matrix.ch.id }}
+          path: build/brief-slides/*.pdf
+          if-no-files-found: error
+
   bundle:
     name: 打包
-    needs: [book, slides]
+    needs: [book, slides, brief-book, brief-slides]
     if: always() && needs.book.result == 'success'
     runs-on: ubuntu-latest
     steps:
@@ -102,6 +162,17 @@ jobs:
           pattern: slides-*
           merge-multiple: true
           path: out/slides
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: brief-book
+          path: out/简明版
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: brief-slides-*
+          merge-multiple: true
+          path: out/简明版/slides
       - name: 清单
         run: find out -type f -printf '%s\t%p\n' | sort -k2
       - uses: actions/upload-artifact@v4
