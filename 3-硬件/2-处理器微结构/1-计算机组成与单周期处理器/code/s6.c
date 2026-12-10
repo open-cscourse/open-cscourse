@@ -15,7 +15,8 @@ void step(void) {
   int breq = (x[rs1] == x[rs2]);
 
   // 控制信号
-  int immsel = op == 0x23 ? 1 : op == 0x63 ? 2 : op == 0x6f ? 3 : 0;  // I/S/B/J
+  int immsel = op == 0x23 ? 1 : op == 0x63 ? 2     // I/S/B/J
+             : op == 0x6f ? 3 : 0;
   int asel   = (op == 0x63 || op == 0x6f);
   int bsel   = (op != 0x33);
   int memrw  = (op == 0x23);
@@ -24,13 +25,15 @@ void step(void) {
   int pcsel  = (op == 0x63 && breq) || op == 0x6f;
 
   // 数据通路
-  uint32_t imm = immsel == 0 ? immI : immsel == 1 ? immS : immsel == 2 ? immB : immJ;
+  uint32_t imms[] = { immI, immS, immB, immJ };
+  uint32_t imm = imms[immsel];
   uint32_t a = asel ? pc : x[rs1];
   uint32_t b = bsel ? imm : x[rs2];
   uint32_t alu = a + b;
   uint32_t rdata = DMEM(alu);
   if (memrw) DMEM(alu) = x[rs2];
-  uint32_t wb = wbsel == 0 ? alu : wbsel == 1 ? rdata : pc + 4;
+  uint32_t wbs[] = { alu, rdata, pc + 4 };   // 三选一的选择器 WBSel
+  uint32_t wb = wbs[wbsel];
   if (regwen && rd != 0) x[rd] = wb;
   pc = pcsel ? alu : pc + 4;
 }

@@ -202,7 +202,8 @@ void step(void) {
   int pcsel  = (op == 0x63 && breq);  // 1 让 PC 取 ALU 算出的跳转目标
 
   // 数据通路
-  uint32_t imm = immsel == 0 ? immI : immsel == 1 ? immS : immB;
+  uint32_t imms[] = { immI, immS, immB };   // 三选一的选择器 ImmSel
+  uint32_t imm = imms[immsel];
   uint32_t a = asel ? pc : x[rs1];
   uint32_t b = bsel ? imm : x[rs2];
   uint32_t alu = a + b;
@@ -242,7 +243,8 @@ void step(void) {
   int breq = (x[rs1] == x[rs2]);
 
   // 控制信号
-  int immsel = op == 0x23 ? 1 : op == 0x63 ? 2 : op == 0x6f ? 3 : 0;  // I/S/B/J
+  int immsel = op == 0x23 ? 1 : op == 0x63 ? 2     // I/S/B/J
+             : op == 0x6f ? 3 : 0;
   int asel   = (op == 0x63 || op == 0x6f);
   int bsel   = (op != 0x33);
   int memrw  = (op == 0x23);
@@ -251,13 +253,15 @@ void step(void) {
   int pcsel  = (op == 0x63 && breq) || op == 0x6f;
 
   // 数据通路
-  uint32_t imm = immsel == 0 ? immI : immsel == 1 ? immS : immsel == 2 ? immB : immJ;
+  uint32_t imms[] = { immI, immS, immB, immJ };
+  uint32_t imm = imms[immsel];
   uint32_t a = asel ? pc : x[rs1];
   uint32_t b = bsel ? imm : x[rs2];
   uint32_t alu = a + b;
   uint32_t rdata = DMEM(alu);
   if (memrw) DMEM(alu) = x[rs2];
-  uint32_t wb = wbsel == 0 ? alu : wbsel == 1 ? rdata : pc + 4;
+  uint32_t wbs[] = { alu, rdata, pc + 4 };   // 三选一的选择器 WBSel
+  uint32_t wb = wbs[wbsel];
   if (regwen && rd != 0) x[rd] = wb;
   pc = pcsel ? alu : pc + 4;
 }
@@ -375,7 +379,8 @@ void step(void) {
   if (!c.valid) { trap(2); return; }       // 非法指令不改变任何其他状态
   if (c.sys) {                             // SYSTEM 类指令再按其余字段细分
     uint32_t csr = BITS(inst, 31, 20);
-    uint32_t rd = BITS(inst, 11, 7), rs1 = BITS(inst, 19, 15);
+    uint32_t rd = BITS(inst, 11, 7);
+    uint32_t rs1 = BITS(inst, 19, 15);
     uint32_t *r = csr == 0x305 ? &mtvec : csr == 0x341 ? &mepc
                 : csr == 0x342 ? &mcause : 0;  // csrrw 要读写的 CSR
     if (inst == 0x00000073) trap(11);                  // ecall

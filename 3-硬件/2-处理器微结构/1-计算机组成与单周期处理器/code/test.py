@@ -56,6 +56,8 @@ ok &= check("s9", MC_CYCLES - 1, MC, "pc=44 x1=55 x3=55 x9=36")   # 少一拍，
 # 正文和幻灯片里的每一段 C 代码，必须逐字出现在某个代码文件中（单行示意除外）
 import re, glob
 srcs = [open(f).read() for f in glob.glob("*.c") + glob.glob("*.h")]
+# 幻灯片上的代码可以去掉行尾注释，所以也和去掉行尾注释的版本比较
+srcs += [re.sub(r"(\S)[ \t]+//.*$", r"\1", s, flags=re.M) for s in srcs]
 for md in ("../content.md", "../slides.md"):
     for blk in re.findall(r"```c\n(.*?)\n```", open(md).read(), re.S):
         if "\n" in blk and not any(blk in s for s in srcs):

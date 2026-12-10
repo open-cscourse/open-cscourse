@@ -30,3 +30,24 @@
   show table: set par(justify: false)
   body
 }
+
+// 幻灯片的两栏与上下排版（由 callouts.lua 的 .并排 / .上下 div 生成）。
+// 整体高度固定为版心的 76%；代码一栏的内容按格子大小整体缩放，保证放得下。
+#let fit-in(w, h, body) = {
+  let m = measure(body)
+  let k = calc.min(1, w / m.width, h / m.height)
+  scale(k * 100%, reflow: true, body)
+}
+#let sidebyside(left: 50%, a, b) = block(height: 76%, width: 100%, layout(size => {
+  let gap = 1.2em.to-absolute()
+  let wa = if type(left) == ratio { size.width * left } else { left }
+  let wb = size.width - wa - gap
+  grid(columns: (wa, wb), column-gutter: gap, align: horizon,
+    align(center, a), fit-in(wb, size.height, b))
+}))
+#let stacked(top: auto, a, b) = block(height: 76%, width: 100%, layout(size => {
+  let gap = 0.5em.to-absolute()
+  let ha = measure(block(width: size.width, align(center, a))).height
+  let hb = size.height - ha - gap
+  stack(spacing: gap, align(center, a), align(center, fit-in(size.width, hb, b)))
+}))

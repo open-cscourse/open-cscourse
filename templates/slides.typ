@@ -8,19 +8,24 @@
 #import themes.metropolis: *
 #import "style.typ": *
 
-// 封面：只写清楚这份幻灯片在全书中的位置
-#let cover(meta) = empty-slide(config: config-page(fill: white))[
-  #set align(horizon)
-  #pad(x: 2.2em)[
-    #text(size: 0.9em, weight: "bold", fill: accent, tracking: 0.08em)[OPEN CSCOURSE]
-    #v(0.8em)
-    #text(size: 0.95em, fill: ink.lighten(25%))[
+// 封面：深色底，左侧一条主题色竖条，右下角是淡色的大号节号；只写清楚这份幻灯片在全书中的位置
+#let cover(meta) = empty-slide(config: config-page(fill: ink, margin: 0pt))[
+  #place(left + top, rect(width: 0.55em, height: 100%, fill: accent))
+  #place(right + bottom, dx: -0.6em, dy: 0.55em,
+    text(size: 11em, weight: "bold", fill: white.transparentize(92%),
+      [#meta.chapter.at(0).#meta.section.at(0)]))
+  #place(left + top, dx: 2.6em, dy: 1.6em,
+    text(size: 0.85em, weight: "bold", fill: accent.lighten(35%), tracking: 0.12em)[OPEN CSCOURSE])
+  #place(left + horizon, dx: 2.6em, dy: -0.4em, block(width: 75%)[
+    #text(size: 0.9em, fill: white.transparentize(35%))[
       #meta.part　第 #meta.chapter.at(0) 章　#meta.chapter.at(1)]
-    #v(0.2em)
-    #text(size: 1.7em, weight: "bold", fill: ink)[第 #meta.section.at(0) 节　#meta.section.at(1)]
-    #v(0.3em)
-    #line(length: 100%, stroke: 1.2pt + accent)
-  ]
+    #v(0.9em)
+    #text(size: 1.05em, weight: "bold", fill: accent.lighten(35%))[第 #meta.section.at(0) 节]
+    #v(0.15em)
+    #text(size: 2.6em, weight: "bold", fill: white)[#meta.section.at(1)]
+    #v(0.5em)
+    #line(length: 3.2em, stroke: 2.5pt + accent.lighten(20%))
+  ])
 ]
 
 // 每个小节开头的目录页：列出本节全部小节，当前小节用主题色并展开大纲，带页码和链接。
@@ -89,13 +94,10 @@
     config-common(new-section-slide-fn: toc-slide.with(meta)))
   set text(font: sans, size: 20pt, lang: "zh", region: "cn")
   show raw: set text(font: mono)
-  // 代码块取能放下的最大字号（不超过 16pt，不小于 9pt）：宽度按页宽，高度按剩余空间
+  // 代码块默认 16pt；比页宽还宽时缩小字号（不小于 9pt）。并排、上下版式里的代码由 fit-in 整体缩放。
   show raw.where(block: true): it => layout(size => {
-    let base = 16pt
-    let m = measure(block(text(size: base, it)))
-    let k = calc.min(1, size.width / m.width)
-    if size.height > 0pt and m.height * k > size.height { k = size.height / m.height }
-    text(size: calc.max(9pt, base * k), it)
+    let m = measure(block(text(size: 16pt, it)))
+    text(size: calc.max(9pt, 16pt * calc.min(1, size.width / m.width)), it)
   })
   show strong: set text(fill: accent)
   show: styled-tables

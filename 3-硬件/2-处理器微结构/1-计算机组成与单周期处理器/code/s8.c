@@ -35,7 +35,8 @@ void step(void) {
   if (!c.valid) { trap(2); return; }       // 非法指令不改变任何其他状态
   if (c.sys) {                             // SYSTEM 类指令再按其余字段细分
     uint32_t csr = BITS(inst, 31, 20);
-    uint32_t rd = BITS(inst, 11, 7), rs1 = BITS(inst, 19, 15);
+    uint32_t rd = BITS(inst, 11, 7);
+    uint32_t rs1 = BITS(inst, 19, 15);
     uint32_t *r = csr == 0x305 ? &mtvec : csr == 0x341 ? &mepc
                 : csr == 0x342 ? &mcause : 0;  // csrrw 要读写的 CSR
     if (inst == 0x00000073) trap(11);                  // ecall

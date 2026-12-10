@@ -22,7 +22,8 @@ void step(void) {
   int pcsel  = (op == 0x63 && breq);  // 1 让 PC 取 ALU 算出的跳转目标
 
   // 数据通路
-  uint32_t imm = immsel == 0 ? immI : immsel == 1 ? immS : immB;
+  uint32_t imms[] = { immI, immS, immB };   // 三选一的选择器 ImmSel
+  uint32_t imm = imms[immsel];
   uint32_t a = asel ? pc : x[rs1];
   uint32_t b = bsel ? imm : x[rs2];
   uint32_t alu = a + b;
