@@ -17,6 +17,38 @@
 | B 简 | 现成模板 ilm，极简 | touying simple 主题，蓝色 | 最朴素，留白多 |
 | C 青 | 自己写的模板，约 60 行 | touying metropolis 主题，主色调成同一种青色 | 书和 PPT 的配色、字体、提示框完全一致，以后想怎么改都行 |
 
+## 截图
+
+### A 橙
+
+书（[PDF](A-书.pdf)）
+
+![A 书](A-书.png)
+
+PPT（[PDF](A-PPT.pdf)）
+
+![A PPT](A-PPT.png)
+
+### B 简
+
+书（[PDF](B-书.pdf)）
+
+![B 书](B-书.png)
+
+PPT（[PDF](B-PPT.pdf)）
+
+![B PPT](B-PPT.png)
+
+### C 青
+
+书（[PDF](C-书.pdf)）
+
+![C 书](C-书.png)
+
+PPT（[PDF](C-PPT.pdf)）
+
+![C PPT](C-PPT.png)
+
 ## 技术说明
 - 书和 PPT 都改用 typst 排版。PPT 出的是 PDF，不能在 PowerPoint 里编辑。slides.md 的写法不变：pandoc 先把它转成 typst，再交给 touying，`##` 照旧是一张幻灯片。
 - 用到的现成组件：touying（幻灯片）、cetz（画图）。另外两个模板 orange-book、ilm 只是试排用的。
