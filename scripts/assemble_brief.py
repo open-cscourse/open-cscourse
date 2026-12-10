@@ -14,6 +14,7 @@ def sections():
         if not seen or seen[-1][1:4:2] != (ci, si): seen.append((p, ci, cn, si, sn, f'{ci}-{cn}/{si}-{sn}'))
     return seen
 mode = sys.argv[1]
+B = os.environ.get('BRIEF_BUILD', 'build')   # 输出目录（相对仓库根），几个人同时构建时各用各的
 if mode == 'book':
     o, part, chap = [], None, None
     for p, ci, cn, si, sn, d in sections():
@@ -30,9 +31,9 @@ if mode == 'book':
             t = re.sub(r'\A#\s+.*\n', '', open(c, encoding='utf-8').read())
             o += [shift(rebase(t, f'{d}/简明')).strip(), '']
         else: o += ['（本节简明版待写。）', '']
-    os.makedirs(f'{ROOT}/build', exist_ok=True)
-    open(f'{ROOT}/build/brief.md', 'w', encoding='utf-8').write('\n'.join(o) + '\n')
-    print(f'{ROOT}/build/brief.md')
+    os.makedirs(f'{ROOT}/{B}', exist_ok=True)
+    open(f'{ROOT}/{B}/brief.md', 'w', encoding='utf-8').write('\n'.join(o) + '\n')
+    print(f'{ROOT}/{B}/brief.md')
 elif mode == 'chapters':
     out = {}
     for p, ci, cn, si, sn, d in sections():
@@ -49,8 +50,8 @@ elif mode == 'slides':
         o += [f'# {ci}.{si}　{sn}', '', rebase(t, f'{d}/简明'), '']; present.append(si)
     if not present: sys.exit(f'第 {want} 章没有简明版幻灯片')
     p, ci, cn = secs[0][:3]
-    os.makedirs(f'{ROOT}/build/brief-slides', exist_ok=True)
-    path = f'{ROOT}/build/brief-slides/{ci}-{cn}.md'
+    os.makedirs(f'{ROOT}/{B}/brief-slides', exist_ok=True)
+    path = f'{ROOT}/{B}/brief-slides/{ci}-{cn}.md'
     open(path, 'w', encoding='utf-8').write('\n'.join(o) + '\n')
     q = lambda x: '"' + str(x).replace('\\', '\\\\').replace('"', '\\"') + '"'
     open(path[:-3] + '-meta.typ', 'w', encoding='utf-8').write(
