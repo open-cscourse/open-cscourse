@@ -246,6 +246,12 @@ OPEN CSCOURSE 是围绕计算机系统导论（ICS）与智能计算系统的开
   - 9.2.3　基因组分析
   - 9.2.4　基因组分析加速
 
+## 怎么看这些文件
+
+每个小节目录下的 `content.md` 是正文、`slides.md` 是幻灯片、`code/` 是可运行的代码、`fig/` 是图的源码。正文和幻灯片用的是 pandoc 的扩展语法，GitHub 和多数编辑器的 markdown 预览不认得它，会把 `::: {.并排 left=52%}` 这样的分栏标记和图片后面的 `{width=100%}` 原样显示出来，这是正常的，编译出来不会有这些字样。
+
+要看排好版的成品，有两个办法。在本机可以运行 `scripts/build_book.sh` 构建全书、`scripts/build_slides.sh <章号>.<节号>` 构建一节的幻灯片、`scripts/build_brief.sh book` 构建简明版，需要 pandoc 与 typst。不想装这些工具的话，每次推送都会在 GitHub Actions 上跑一遍构建，从最新一次运行的 Artifacts 里可以直接下载 PDF。
+
 ## 许可证
 
 - 正文、幻灯片和图片：[CC BY-NC-SA 4.0](LICENSE-CONTENT)（署名—非商业性使用—相同方式共享）。
