@@ -12,7 +12,7 @@
   }
   line((0, 0), (X(4.6), 0), stroke: 0.9pt + ink, mark: arrow(ink))
   line((0, 0), (0, Y(2000)), stroke: 0.9pt + ink, mark: arrow(ink))
-  content((X(2.3), -1.25), small[灵活性（能支持多宽的负载）], anchor: "north")
+  content((X(2.3), -1.5), small[灵活性（能支持多宽的负载）], anchor: "north")
   content((-1.1, Y(2000)), small[能效（相对通用处理器的倍数，对数坐标）], anchor: "south")
   let pts = (
     (0.45, 700, [专用集成电路 ASIC], [功能固定，流片后改不了]),
@@ -27,8 +27,9 @@
     content((X(f) + 0.2, Y(e) - 0.28), anchor: "west", text(size: 6pt, fill: luma(90), note))
   }
   for (f, t) in ((0.45, [低]), (4.0, [高])) {
-    content((X(f), -0.3), small(t), anchor: "north")
+    content((X(f), -0.42), small(t), anchor: "north")
   }
-  content((X(0.3), -0.75), anchor: "west", small[
-    开发一次所需的时间：掩模以月计，比特流以天计，可执行文件以分钟计])
+  // 改一次设计要等多久：注记里点出是哪条路线，不靠横向位置去对应
+  content((X(0.3), -1.02), anchor: "west", small[
+    改一次要等多久：ASIC 的掩模以月计，FPGA 的比特流以天计，CPU 的可执行文件以分钟计])
 })
