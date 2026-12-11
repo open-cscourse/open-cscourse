@@ -37,7 +37,7 @@
     content(add(c, (0, R)), text(size: 9pt, weight: "bold")[PC])
     // 层次的阶梯
     let rows = (
-      ([L1 缓存], [32 KiB], [约 5 个周期，2 ns]),
+      ([L1 缓存], [32 KiB], [约 4 个周期，2 ns]),
       ([L2 缓存], [256 KiB], [约 13 个周期，6 ns]),
       ([L3 缓存], [数 MiB 到数十 MiB], [几十个周期]),
       ([内存], [数 GiB 到数 TiB], [两百多个周期，约 100 ns]),
