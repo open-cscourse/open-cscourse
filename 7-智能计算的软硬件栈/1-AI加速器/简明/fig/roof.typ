@@ -1,5 +1,5 @@
-// 屋顶线。stage 0：一台 16×16 阵列、每周期 256 次乘加、片外带宽 16 字节每周期的机器，
-// 以及同一个卷积层在几种映射下的算术强度。stage 1：三台机器的屋顶线与各自的平衡点。
+// Roofline。stage 0：一台 16×16 阵列、每周期 256 次乘加、片外带宽 16 字节每周期的机器，
+// 以及同一个卷积层在几种映射下的算术强度。stage 1：三台机器的 Roofline 与各自的平衡点。
 #import "common.typ": *
 #show: base
 #let stage = int(sys.inputs.at("stage", default: "0"))
@@ -28,7 +28,7 @@
     }
     content((X(1.0), -0.72), small[算术强度（每字节的乘加次数）], anchor: "north")
     content((-1.0, Y(peak) + 0.5), small[每周期的乘加次数], anchor: "south")
-    // 屋顶线：斜线段受片外带宽限制，水平段受运算单元数限制
+    // Roofline：斜线段受片外带宽限制，水平段受运算单元数限制
     line((X(0.0625), Y(0.0625 * bw)), (X(peak / bw), Y(peak)), stroke: 1.6pt + accent)
     line((X(peak / bw), Y(peak)), (X(64.0), Y(peak)), stroke: 1.6pt + accent)
     line((X(peak / bw), 0), (X(peak / bw), Y(peak)),
