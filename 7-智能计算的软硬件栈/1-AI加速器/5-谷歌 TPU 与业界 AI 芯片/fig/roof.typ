@@ -1,4 +1,4 @@
-// 第 2 步：三台机器的屋顶线与实测点。横轴是算术强度，纵轴是每周期完成的乘加次数，
+// 第 2 步：三台机器的 Roofline 与实测点。横轴是算术强度，纵轴是每周期完成的乘加次数，
 // 两轴都是对数。实心点由 ../code/t0.c 与 ../code/t2.c 测得。平衡点 1350 与换成 GDDR5
 // 之后的 250 取自 Jouppi 等，ISCA 2017 的第 4 节与第 7 节；115 由谷歌云 TPU 系统架构
 // 文档给出的 v4 参数（每片 275 TFLOPS、HBM 带宽 1200 GB/s）折算而来。
@@ -20,7 +20,7 @@
   line((0, 0), (0, Y(65536.0) + 0.3), stroke: 0.9pt + ink, mark: arrow(ink))
   content((X(100.0), -0.5), anchor: "north", small[算术强度（每字节的乘加次数）])
   content((-0.75, Y(65536.0) + 0.35), anchor: "south-west", small[每周期乘加次数])
-  // 三条屋顶线
+  // 三条 Roofline
   let roof(peak, b, col, dash) = {
     let knee = peak / b
     line((X(1.0), Y(b)), (X(knee), Y(peak)), (X(10000.0), Y(peak)),

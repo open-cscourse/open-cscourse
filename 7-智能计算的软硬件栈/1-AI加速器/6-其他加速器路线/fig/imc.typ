@@ -1,4 +1,4 @@
-// 左：模拟存内计算的交叉阵列。右：它仍然落在一条屋顶线上。
+// 左：模拟存内计算的交叉阵列。右：它仍然落在一条 Roofline 上。
 #import "common.typ": *
 #show: base
 #canvas(length: 1cm, {
@@ -31,9 +31,9 @@
     fill: luma(235), stroke: 0.7pt + ink)
   content((x0 + 1.5 * dx, 1.0), text(size: 5.5pt)[模数转换])
   content((x0 + 1.5 * dx, 0.6), anchor: "north", text(size: 6pt)[$I_j = sum_i G_(i j) V_i$])
-  // 右：屋顶线照旧成立
+  // 右：Roofline 照旧成立
   let bx = 5.6
-  content((bx + 2.4, 5.1), strong(small[屋顶线照旧成立]))
+  content((bx + 2.4, 5.1), strong(small[Roofline 照旧成立]))
   line((bx + 0.6, 0.9), (bx + 4.8, 0.9), stroke: 0.7pt + ink, mark: arrow(ink))
   line((bx + 0.6, 0.9), (bx + 0.6, 4.4), stroke: 0.7pt + ink, mark: arrow(ink))
   content((bx + 4.8, 0.75), anchor: "north-east", text(size: 5.5pt)[算术强度])

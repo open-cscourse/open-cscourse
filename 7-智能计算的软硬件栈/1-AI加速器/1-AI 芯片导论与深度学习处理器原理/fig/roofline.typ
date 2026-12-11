@@ -1,4 +1,4 @@
-// 一台 16×16 阵列、每周期 256 次乘加、片外带宽 16 字节每周期的加速器的屋顶线，
+// 一台 16×16 阵列、每周期 256 次乘加、片外带宽 16 字节每周期的加速器的 Roofline，
 // 以及同一个卷积层在几种映射下的算术强度。数据来自 ../code 的第 0、2、3、5 步。
 #import "common.typ": *
 #show: base
@@ -26,7 +26,7 @@
   }
   content((X(1.0), -0.72), small[算术强度（每字节的乘加次数）], anchor: "north")
   content((-1.0, Y(peak) + 0.5), small[每周期的乘加次数], anchor: "south")
-  // 屋顶线：斜线段受片外带宽限制，水平段受运算单元数限制
+  // Roofline：斜线段受片外带宽限制，水平段受运算单元数限制
   line((X(0.0625), Y(0.0625 * bw)), (X(peak / bw), Y(peak)), stroke: 1.6pt + accent)
   line((X(peak / bw), Y(peak)), (X(64.0), Y(peak)), stroke: 1.6pt + accent)
   line((X(peak / bw), 0), (X(peak / bw), Y(peak)),
