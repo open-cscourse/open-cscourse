@@ -8,7 +8,7 @@
   let rows = (
     ([8 位整数乘加], 0.23, false),
     ([32 位浮点乘加], 4.6, false),
-    ([从 8 KiB 片上 SRAM 读一个字], 5.0, false),
+    ([从 8 KiB 片上 SRAM 读一个字], 10.0, false),
     ([从 1 MiB 片上 SRAM 读一个字], 100.0, true),
     ([从片外 DRAM 读一个字], 1300.0, true),
   )

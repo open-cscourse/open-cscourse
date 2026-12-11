@@ -541,7 +541,7 @@ print(trace(mux, before, after, "g3", 4))
 ## 参考来源
 
 - 伯克利 CS61C《Great Ideas in Computer Architecture》：课程笔记 "Synchronous Digital Systems" 中的 "Transistors" 和 "Combinational Logic" 两节
-- 苏黎世联邦理工学院《Digital Design and Computer Architecture》：2024 春 Lecture 4 "Combinational Circuits: Theory"、Lecture 5 "Combinational Circuits: Design"、Lecture 10 "Sequential Circuits and Timing" 中关于延迟的部分
+- 苏黎世联邦理工学院《Digital Design and Computer Architecture》：2024 春讲义 04 "Combinational Circuits: Theory"、讲义 05 "Combinational Circuits: Design"、讲义 10 "Sequential Circuits and Timing" 中关于延迟的部分
 - 《The Elements of Computing Systems》（Nand2Tetris）：第 1 章 "Boolean Logic"
 - Sarah Harris、David Harris：《Digital Design and Computer Architecture》第 1 章 "From Zero to One" 中的 CMOS 晶体管一节，以及第 2 章 "Combinational Logic Design"
 - Neil Weste、David Harris：《CMOS VLSI Design》第 1 章 "Introduction" 与第 2 章 "MOS Transistor Theory" 中关于 CMOS 逻辑门和对偶网络的部分

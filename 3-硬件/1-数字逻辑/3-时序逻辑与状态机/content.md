@@ -309,7 +309,7 @@ def register(c, clk, en, ds, p="r"):
 
 ![计数器。黑色的是上一步的寄存器，蓝色的是新加的加一电路和清零门。用作程序计数器时，它就是 3.2.1 第 0 步的硬件。](fig/counter.svg){width=70%}
 
-加一电路不需要完整的加法器。二进制数加 1 时最低位一定翻转，其余各位翻转的条件是比它低的各位全是 1，所以每一位只要一个异或门，再加一个与门把进位向上传。完整的加法器在下一小节“运算电路”。
+加一电路不需要完整的加法器。二进制数加 1 时最低位一定翻转，其余各位翻转的条件是比它低的各位全是 1，所以每一位只要一个异或门，再加一个与门把进位向上传。完整的加法器在上一小节“运算电路”。
 
 ```python
 from compose import not_, and_, xor_
@@ -642,7 +642,7 @@ for n in (4, 8, 16, 32):
 32 位计数器最短周期 1750 ps，最高频率 571 MHz
 ```
 
-计数器的位数越多周期越长，因为进位一级一级传上去，最长路径几乎正比于位数。8 位计数器的 550 ps 就是 100 ps 的时钟到输出延迟、17 个门的 425 ps 和 25 ps 的建立时间之和。想提高频率就要缩短最长路径，下一小节的先行进位加法器正是为此设计的。
+计数器的位数越多周期越长，因为进位一级一级传上去，最长路径几乎正比于位数。8 位计数器的 550 ps 就是 100 ps 的时钟到输出延迟、17 个门的 425 ps 和 25 ps 的建立时间之和。想提高频率就要缩短最长路径，上一小节的先行进位加法器正是为此设计的。
 
 这只是下限的估计，能不能相信它？`counts_correctly` 用周期固定的时钟驱动计数器，直接在模拟器里验证：
 
@@ -723,7 +723,7 @@ print("加上寄存器的开销", period, "ps", f"{mhz(period):.0f} MHz")
 ## 参考来源
 
 - 伯克利 CS61C《Great Ideas in Computer Architecture》：课程笔记 "Synchronous Digital Systems" 中的 "State Elements" 和 "Finite State Machines"，以及 "Timing" 一节中关于建立时间、保持时间和最大时钟频率的部分
-- 苏黎世联邦理工学院《Digital Design and Computer Architecture》：2024 春 Lecture 10 "Sequential Circuits and Timing"，以及此后讲有限状态机和时序分析的几讲
+- 苏黎世联邦理工学院《Digital Design and Computer Architecture》：2024 春讲义 10 "Sequential Circuits and Timing"，以及此后讲有限状态机和时序分析的几讲
 - 《The Elements of Computing Systems》（Nand2Tetris）：第 3 章 "Sequential Logic"
 - Sarah Harris、David Harris：《Digital Design and Computer Architecture》第 3 章 "Sequential Logic Design" 中讲锁存器和触发器、有限状态机、时序分析、亚稳态和同步器的各节；第 5 章 "Digital Building Blocks" 中的计数器、移位寄存器和存储阵列
 - Neil Weste、David Harris：《CMOS VLSI Design》"Array Subsystems" 一章中的 SRAM 单元、阵列和读写操作，"Sequential Circuit Design" 一章中的建立时间、保持时间和同步器
