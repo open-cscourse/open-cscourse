@@ -45,7 +45,7 @@
   if stage == 2 {
     line((7.5, 4.0), (7.5, 3.55), (12.0, 3.55), (12.0, 1.05), (11.15, 1.05),
       stroke: 0.9pt + accent, mark: arrow(accent))
-    content((7.65, 3.73), anchor: "west", text(fill: accent, small[出事时硬件自己写这三个寄存器]))
+    content((7.65, 3.73), anchor: "west", text(fill: accent, small[出事时硬件自己写 mepc、mcause 和 mstatus]))
     line((0.25, 1.05), (-0.6, 1.05), (-0.6, 2.38), (0.25, 2.38),
       stroke: 0.9pt + accent, mark: arrow(accent))
     content((0, -0.05), anchor: "west", text(fill: accent, small[

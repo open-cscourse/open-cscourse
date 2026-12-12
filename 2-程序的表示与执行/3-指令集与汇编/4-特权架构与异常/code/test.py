@@ -79,7 +79,7 @@ EMU = [addi(5, 0, HANDLER), csrrw(0, MTVEC, 5), BAD, addi(11, 11, 1),
 ok = all([
     # 第 0 步：只有用户态指令的解释器，34 条指令算出 55 并存进 0x300
     check("s0", 40, assemble(SUM), "insts=40 pc=28 x1=55 x3=768 M[768]=55"),
-    # 同一个程序插进一条不认识的指令，解释器在第 35 条指令上停下，后面的代码再也没有机会跑
+    # 同一个程序插进一条不认识的指令，解释器走到第 34 条、也就是那条不认识的指令时停下，后面的代码再也没有机会跑
     check("s0", 40, assemble(SUM_BAD), "insts=34 pc=28 stopped=illegal x1=55",
           absent="x10=1 M[768]=55"),
     # 第 1 步：csrrw 写入再读回，csrrs 置位、csrrc 清零，mhartid 读出 0

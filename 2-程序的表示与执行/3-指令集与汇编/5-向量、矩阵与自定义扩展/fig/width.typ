@@ -16,7 +16,7 @@
     content((0.05, y - 0.08), anchor: "north-west", mono(insn))
   }
   bar(0.0, 64, "MM0-MM7", [1997], [MMX], "paddd mm0, mm1")
-  bar(1.1, 128, "XMM0-XMM15", [1999], [SSE], "addps xmm0, xmm1")
+  bar(1.1, 128, "XMM0-XMM7", [1999], [SSE], "addps xmm0, xmm1")
   bar(2.2, 256, "YMM0-YMM15", [2011], [AVX], "vaddps ymm0, ymm1, ymm2")
   bar(3.3, 512, "ZMM0-ZMM31", [2016], [AVX-512], "vaddps zmm0, zmm1, zmm2", new: true)
   line((-0.02, -0.2), (-0.02, 4.1), stroke: (paint: ink, thickness: 0.5pt, dash: "dotted"))
