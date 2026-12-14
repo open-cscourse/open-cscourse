@@ -10,13 +10,13 @@ typedef enum { CPU, ACC, DEV_N } Dev;       // 设备：CPU，以及一台另写
 typedef enum { OP_ADD, OP_MUL, OP_N } Op;   // 本小节用到的两个按元素算子
 
 typedef struct {
-  void *buf;             // 缓冲区首地址。多个张量可以指向同一块
-  int   ndim;            // 维数
-  int   shape[MAXDIM];   // 每一维的长度
-  int   stride[MAXDIM];  // 以元素为单位：第 i 维走一格，在缓冲区里要跳过多少个元素
-  int   offset;          // 本张量的第一个元素在缓冲区里的下标
-  DType dtype;           // 数据类型，决定一个元素占几个字节
-  Dev   dev;             // 设备，决定这块缓冲区归谁管、由谁的核函数来算
+  void *buf;             // 底层连续缓冲区首地址，多个张量视图可指向同一区域
+  int   ndim;            // 张量的维度数量
+  int   shape[MAXDIM];   // 各个维度的逻辑长度
+  int   stride[MAXDIM];  // 以元素个数为单位，该维度前进一格时在线性缓冲区中跨越的步长
+  int   offset;          // 当前张量首元素在底层缓冲区中的起始元素偏移量
+  DType dtype;           // 元素的数据类型，决定单元素字节宽度与算子实现选择
+  Dev   dev;             // 底层缓冲区所属的计算设备，决定内存管理与核函数分派
 } Tensor;
 
 typedef void (*Kernel)(const Tensor *, const Tensor *, Tensor *);

@@ -1,28 +1,23 @@
-// 第 0 步：不用任何抽象，直接用数组和循环写出同一个两层网络。
-// 每个下标都算在循环里，每个梯度都手写在代码里，换一种设备或改一次结构都要重写一遍。
+// 不借助框架抽象的两层全连接网络实现，使用一维数组与显式循环完成异或任务的训练。
 #include <stdio.h>
 #include <math.h>
 
-#define B 4
-#define I 2
-#define H 8
-#define O 1
-
-static unsigned seed = 1;
-static float rnd(void) {
-  seed = seed * 1103515245u + 12345u;
-  return (float)((seed >> 16) & 0x7fff) / 16384.0f - 1.0f;
-}
+#define B 4   // 批大小，对应异或真值表的四个样本
+#define I 2   // 输入层特征维度
+#define H 8   // 隐藏层神经元数量
+#define O 1   // 输出层维度
 
 static float w1[I * H], b1[H], w2[H * O], b2[O];
 static float gw1[I * H], gb1[H], gw2[H * O], gb2[O];
 static float z[B * H], a[B * H], y[B * O], d[B * O], da[B * H], dz[B * H];
+// 输入矩阵 x 形状为 B×I，目标向量 t 形状为 B×O，按行主序展平为一维数组
 static const float x[B * I] = { 0, 0, 0, 1, 1, 0, 1, 1 };
 static const float t[B * O] = { 0, 1, 1, 0 };
 
 static float forward(void) {
   for (int i = 0; i < B; i++)
-    for (int j = 0; j < H; j++) {               // 这一行的下标 i * H + j 要自己算对
+    for (int j = 0; j < H; j++) {
+      // 按行主序手动计算二维逻辑坐标 (i, j) 在一维数组中的线性偏移
       float s = b1[j];
       for (int k = 0; k < I; k++) s += x[i * I + k] * w1[k * H + j];
       z[i * H + j] = s;
@@ -63,6 +58,12 @@ static void backward(void) {
       gb1[j] += dz[i * H + j];
       for (int k = 0; k < I; k++) gw1[k * H + j] += x[i * I + k] * dz[i * H + j];
     }
+}
+
+static unsigned seed = 1;
+static float rnd(void) {
+  seed = seed * 1103515245u + 12345u;
+  return (float)((seed >> 16) & 0x7fff) / 16384.0f - 1.0f;
 }
 
 int main(void) {

@@ -8,10 +8,10 @@
   let hgt = 0.95
   let box(x, wd, body, new) = unit(draw, (x, y), (x + wd, y + hgt),
     align(center, body), new: new)
-  box(0.0, 2.4, [数据加载\ #small[取一批、打乱与增强]], false)
+  box(0.0, 2.4, [数据加载\ #small[采样、打乱与增强]], false)
   box(2.9, 1.9, [模块前向\ #small[参数与缓冲区]], false)
-  box(5.3, 1.9, [损失函数\ #small[张量进，标量出]], false)
-  box(7.6, 2.1, [反向\ #small[填出各参数的梯度]], true)
+  box(5.3, 1.9, [损失函数\ #small[输出标量损失]], false)
+  box(7.6, 2.1, [反向传播\ #small[计算参数梯度]], true)
   box(10.2, 2.0, [优化器\ #small[按梯度更新参数]], false)
   for (a, b) in ((2.4, 2.9), (4.8, 5.3), (7.2, 7.6), (9.7, 10.2)) {
     line((a, y + hgt / 2), (b, y + hgt / 2), stroke: 0.9pt + ink, mark: arrow(ink))
@@ -23,8 +23,8 @@
   // 回边：优化器改完参数，下一批重新前向
   line((11.2, y), (11.2, y - 0.75), (3.85, y - 0.75), (3.85, y),
     stroke: 0.9pt + ink, mark: arrow(ink))
-  content((7.5, y - 0.8), anchor: "north", small[更新后的参数回到模块里，下一批重新开始])
-  // 参数与梯度是模块与优化器共有的那一份表
+  content((7.5, y - 0.8), anchor: "north", small[更新后的参数写回模块，进入下一批次迭代])
+  // 参数与梯度列表在模块与优化器之间共享
   content((8.65, y + hgt + 0.15), anchor: "south", small(text(fill: accent)[
-    这一步在本小节里是手写的，7.2.2 用自动微分替掉它]))
+    本节采用手写梯度演示，7.2.2 将以自动微分替代]))
 })

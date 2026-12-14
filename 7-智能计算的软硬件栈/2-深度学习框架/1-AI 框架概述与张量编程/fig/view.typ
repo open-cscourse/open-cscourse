@@ -35,7 +35,7 @@
 
   content((8.3, 2.1), anchor: "center", text(size: 11pt)[=])
   content((8.7, 3.3), anchor: "west", small[结果 c，形状 3×4])
-  content((8.7, 3.05), anchor: "west", tiny[步长 (4, 1)，新开的缓冲区])
+  content((8.7, 3.05), anchor: "west", tiny[步长 (4, 1)，独立缓冲区])
   grid-at(8.7, 2.9, 3, 4, 4, 1, 0, false)
 
 })

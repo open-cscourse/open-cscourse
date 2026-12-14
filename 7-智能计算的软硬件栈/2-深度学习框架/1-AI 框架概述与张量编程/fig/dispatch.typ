@@ -6,7 +6,7 @@
   import draw: *
   // 调用点
   unit(draw, (0, 2.9), (3.2, 3.5), tiny[`t_call(OP_ADD, a, b, c)`])
-  content((1.6, 2.8), anchor: "north", tiny[c 带着自己的设备与数据类型])
+  content((1.6, 2.8), anchor: "north", tiny[输出张量携带设备与数据类型元数据])
 
   // 第一次分派：算子乘设备的表
   let x0 = 4.2
@@ -27,7 +27,7 @@
   line((3.2, 3.2), (x0 + 2.5 * cw, 3.2), (x0 + 2.5 * cw, 2.85),
     stroke: 0.9pt + ink, mark: arrow(ink))
   content((x0 + 3 * cw + 0.2, 2.5), anchor: "west", tiny(text(fill: accent)[
-    接一台新设备，\ 就是把这一列填满]))
+    接入新设备时，\ 补充该列实现]))
 
   // 第二次分派：按数据类型
   unit(draw, (x0 + 1.1 * cw, 1.45), (x0 + 2.9 * cw, 2.05), tiny[`switch (c->dtype)`])
@@ -41,7 +41,7 @@
   // 缓冲区池
   unit(draw, (0, 1.2), (3.2, 2.1), align(center)[缓冲区池\ #tiny[每个设备一条空闲块链表]],
     new: true)
-  content((1.6, 1.1), anchor: "north", tiny[张量建起来时向本设备的池子要，\ 释放时还回去])
+  content((1.6, 1.1), anchor: "north", tiny[创建张量时向对应设备内存池申请，\ 释放后归还池中复用])
   line((1.6, 2.9), (1.6, 2.15), stroke: (paint: accent, thickness: 0.8pt, dash: "dashed"),
     mark: arrow(accent))
 })

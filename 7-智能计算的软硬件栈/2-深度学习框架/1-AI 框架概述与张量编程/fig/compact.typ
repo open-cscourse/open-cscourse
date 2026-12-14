@@ -29,9 +29,9 @@
     content((x0 - 0.1, y + 0.15), anchor: "east", tiny[#name])
     content((x0 + len * scale + 0.1, y + 0.15), anchor: "west", tiny[#note])
   }
-  content((x0 - 0.1, 2.5), anchor: "west", small[2048×2048 的按元素加法，每遍的毫秒数])
+  content((x0 - 0.1, 2.5), anchor: "west", small[2048×2048 按元素加法每遍耗时])
   bar(1.85, 150, warn.lighten(30%), [转置视图], [150 ms])
-  bar(1.35, 36, accent.lighten(30%), [连续视图], [36 ms，差 4 倍])
-  bar(0.85, 4.3, accent, [连续且走快路径], [4.3 ms，再差 8 倍])
-  bar(0.25, 85, luma(170), [紧凑化一次], [85 ms，不到一遍就赚回来])
+  bar(1.35, 36, accent.lighten(30%), [连续视图], [36 ms，约快 4 倍])
+  bar(0.85, 4.3, accent, [连续快路径], [4.3 ms，约再快 8 倍])
+  bar(0.25, 85, luma(170), [单次紧凑化], [85 ms，单次重用即可抵消])
 })

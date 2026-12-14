@@ -15,7 +15,7 @@ static Block *freelist[DEV_N];
 
 static void *buf_alloc(Dev dev, size_t bytes) {
   for (Block **q = &freelist[dev]; *q; q = &(*q)->next)
-    if ((*q)->bytes == bytes) {               // 池子里有同样大小的块，不必再向系统要
+    if ((*q)->bytes == bytes) {               // 若当前设备的空闲块链表中存在等大内存块，直接复用
       Block *b = *q; void *p = b->p;
       *q = b->next; free(b); t_alloc_hit++;
       return p;
@@ -41,7 +41,7 @@ long t_numel(const Tensor *t) {
   return n;
 }
 
-long t_at(const Tensor *t, const int *idx) {   // 偏移加上各维下标与步长的内积
+long t_at(const Tensor *t, const int *idx) {   // 将起始偏移量与各维逻辑下标和步长的内积相加
   long k = t->offset;
   for (int i = 0; i < t->ndim; i++) k += (long)idx[i] * t->stride[i];
   return k;
@@ -68,7 +68,7 @@ Tensor t_new(int ndim, const int *shape, DType dtype, Dev dev) {
   memset(&t, 0, sizeof t);
   t.ndim = ndim; t.dtype = dtype; t.dev = dev;
   long n = 1;
-  for (int i = ndim - 1; i >= 0; i--) {        // 行主序：末维步长为一，往前逐维相乘
+  for (int i = ndim - 1; i >= 0; i--) {        // 按行主序从最内层维度向前累乘计算各维步长
     t.shape[i] = shape[i];
     t.stride[i] = (int)n;
     n *= shape[i];
@@ -77,26 +77,26 @@ Tensor t_new(int ndim, const int *shape, DType dtype, Dev dev) {
   return t;
 }
 
-Tensor t_transpose(Tensor t, int i, int j) {   // 交换两维：形状和步长一起换，缓冲区不动
+Tensor t_transpose(Tensor t, int i, int j) {   // 交换两个维度的长度与步长，不移动底层数据
   int s = t.shape[i], d = t.stride[i];
   t.shape[i] = t.shape[j]; t.stride[i] = t.stride[j];
   t.shape[j] = s;          t.stride[j] = d;
   return t;
 }
 
-Tensor t_slice(Tensor t, int dim, int begin, int len) {  // 切片：偏移前移，这一维变短
+Tensor t_slice(Tensor t, int dim, int begin, int len) {  // 将起始偏移量按步长前移，并缩短目标维度长度
   t.offset += begin * t.stride[dim];
   t.shape[dim] = len;
   return t;
 }
 
-Tensor t_expand(Tensor t, int dim, int len) {  // 广播：步长置零，走一格原地不动
+Tensor t_expand(Tensor t, int dim, int len) {  // 将广播维度的步长置零，使多行逻辑坐标映射至同一物理位置
   t.shape[dim] = len;
   t.stride[dim] = 0;
   return t;
 }
 
-Tensor t_compact(const Tensor *t) {            // 新开一块缓冲区，按逻辑顺序逐个填进去
+Tensor t_compact(const Tensor *t) {            // 分配新的连续缓冲区，并按逻辑顺序逐元素复制数据
   Tensor c = t_new(t->ndim, t->shape, t->dtype, t->dev);
   int idx[MAXDIM] = { 0 };
   long n = t_numel(t);
@@ -146,7 +146,7 @@ static void ewise_i32(const Tensor *a, const Tensor *b, Tensor *c, int mul) {
 }
 
 static void cpu_add(const Tensor *a, const Tensor *b, Tensor *c) {
-  switch (c->dtype) {                          // 第二次分派：按数据类型选一份实现
+  switch (c->dtype) {                          // 第二级分派依据元素数据类型选择对应内核实现
     case F32: t_ewise_f32(a, b, c, 0); break;
     case I32: ewise_i32(a, b, c, 0);   break;
   }
@@ -167,7 +167,7 @@ void t_register(Op op, Dev dev, Kernel f) { table[op][dev] = f; }
 int t_has(Op op, Dev dev) { return table[op][dev] != NULL; }
 
 void t_call(Op op, const Tensor *a, const Tensor *b, Tensor *c) {
-  Kernel f = table[op][c->dev];                 // 第一次分派：按算子和设备查表
+  Kernel f = table[op][c->dev];                 // 第一级分派依据算子标识与目标设备查询内核函数指针
   if (!f) {
     fprintf(stderr, "算子 %d 在设备 %d 上没有注册\n", (int)op, (int)c->dev);
     exit(1);

@@ -32,5 +32,5 @@
   view(0.0, [原张量], 3, 4, 4, 1, 0)
   view(3.2, [转置], 4, 3, 1, 4, 0)
   view(6.2, [切片], 3, 2, 4, 1, 1)
-  content((0.0, 1.78), anchor: "north-west", small[三个张量的 `buf` 指针是同一个。])
+  content((0.0, 1.78), anchor: "north-west", small[三个视图共享同一底层缓冲区指针 `buf`。])
 })

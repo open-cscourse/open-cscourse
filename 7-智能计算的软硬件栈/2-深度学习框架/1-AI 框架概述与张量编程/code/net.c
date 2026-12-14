@@ -39,7 +39,7 @@ void net_init(Net *n, Dev dev) {
 }
 
 float net_forward(Net *n) {
-  // 偏置是 1×H 的张量，广播成 B×H 只需把第 0 维的步长置零
+  // 偏置张量形状为 1×H 与 1×O，通过将第 0 维步长置零即可零拷贝广播至批大小 B
   Tensor b1e = t_expand(n->b1, 0, B);
   Tensor b2e = t_expand(n->b2, 0, B);
   t_matmul(&n->x, &n->w1, &n->z);
@@ -58,11 +58,11 @@ float net_forward(Net *n) {
 }
 
 void net_backward(Net *n) {
-  Tensor aT = t_transpose(n->a, 0, 1);         // 反向里的转置也只是换一对步长
+  Tensor aT = t_transpose(n->a, 0, 1);         // 反向传播所需的矩阵转置均通过零拷贝视图完成
   Tensor w2T = t_transpose(n->w2, 0, 1);
   Tensor xT = t_transpose(n->x, 0, 1);
-  t_matmul(&aT, &n->d, &n->gw2);               // 第二层权重的梯度
-  t_matmul(&n->ones, &n->d, &n->gb2);          // 偏置的梯度是批内求和，用全一向量乘出来
+  t_matmul(&aT, &n->d, &n->gw2);               // 计算第二层权重矩阵的梯度
+  t_matmul(&n->ones, &n->d, &n->gb2);          // 借助全一行向量将输出误差沿批次维度求和得到偏置梯度
   t_matmul(&n->d, &w2T, &n->da);
   for (int i = 0; i < B; i++)
     for (int j = 0; j < H; j++) {
@@ -80,7 +80,7 @@ static void upd(Tensor *p, const Tensor *g, float lr) {
       t_set(p, i, j, t_get(p, i, j) - lr * t_get(g, i, j));
 }
 
-void net_sgd(Net *n, float lr) {               // 优化器只认参数与梯度这一对列表
+void net_sgd(Net *n, float lr) {               // 优化器独立接收参数张量与梯度张量列表并执行原地更新
   upd(&n->w1, &n->gw1, lr); upd(&n->b1, &n->gb1, lr);
   upd(&n->w2, &n->gw2, lr); upd(&n->b2, &n->gb2, lr);
 }

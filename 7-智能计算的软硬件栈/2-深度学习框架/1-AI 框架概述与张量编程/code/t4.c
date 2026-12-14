@@ -32,7 +32,7 @@ static float run(Dev dev) {                    // 完全相同的训练循环，
 int main(void) {
   t_boot();
   printf("acc_add_before=%s ", t_has(OP_ADD, ACC) ? "yes" : "no");
-  t_register(OP_ADD, ACC, acc_add);            // 接入一台新设备：每个算子填一格表
+  t_register(OP_ADD, ACC, acc_add);            // 接入新设备时只需向分派表的对应列注册各算子实现
   t_register(OP_MUL, ACC, acc_mul);
   printf("acc_add_after=%s\n", t_has(OP_ADD, ACC) ? "yes" : "no");
 
