@@ -4,6 +4,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 R=$(git rev-parse --show-toplevel)
 T="typst compile --root $R --font-path $R/.fonts"
-for f in grow shape wfifo tpu roof inst mlu edge pod lean scale axes; do
+for f in grow shape wfifo tpu roof inst mlu edge pod scale axes; do
   $T $f.typ $f.svg
 done
