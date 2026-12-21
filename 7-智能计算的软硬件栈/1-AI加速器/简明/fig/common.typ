@@ -1,20 +1,24 @@
-// 本小节所有图共用的配色和版式。蓝色（accent）标出这一步新加入的部分，灰色是已有的部分。
+// 7.1 全节统一视觉色板与基础图形原语。
+// 角色固定色系：深青=计算单元，暖橙=控制与调度，浅蓝=片上存储，墨绿=异步搬运引擎，深灰=片外存储与互连。
 #import "@preview/cetz:0.5.3": canvas, draw
-#let accent = rgb("#0B7285")
-#let ink = rgb("#1F2D3A")
-#let warn = rgb("#C92A2A")
-#let grey = luma(235)
+#let c_comp  = rgb("#0B7285")
+#let c_ctrl  = rgb("#D9480F")
+#let c_mem   = rgb("#1971C2")
+#let c_dma   = rgb("#2B8A3E")
+#let c_inter = rgb("#495057")
+#let ink     = rgb("#1F2D3A")
+#let grey    = luma(240)
 #let base(body) = {
   set page(width: auto, height: auto, margin: 6pt, fill: white)
   set text(font: ("Fira Sans", "Noto Sans CJK SC"), size: 7.5pt, fill: ink)
   body
 }
-#let arrow(c) = (end: ">", fill: c, scale: 0.6)
+#let arrow(c) = (end: ">", fill: c, scale: 0.55)
 #let small(body) = text(size: 6.5pt, body)
-// 画一个方框：new 为真时用蓝色，否则用灰色
-#let unit(draw, a, b, body, new: false, w: 1pt, bg: auto) = {
+#let tiny(body) = text(size: 5.8pt, body)
+#let box_role(draw, a, b, body, role: c_comp, w: 0.9pt, dashed: false) = {
   import draw: *
-  rect(a, b, radius: 0.12, stroke: w + if new { accent } else { ink },
-    fill: if bg != auto { bg } else if new { accent.lighten(88%) } else { grey })
+  let st = if dashed { (paint: role, thickness: w, dash: "dashed") } else { w + role }
+  rect(a, b, radius: 0.1, stroke: st, fill: role.lighten(88%))
   content((a, 50%, b), align(center, body))
 }
