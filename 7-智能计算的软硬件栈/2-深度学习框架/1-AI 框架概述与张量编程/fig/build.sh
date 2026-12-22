@@ -4,6 +4,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 R=$(git rev-parse --show-toplevel)
 T="typst compile --root $R --font-path $R/.fonts"
-for f in stack strides view compact loop dispatch llmstack; do
+for f in stack roadmap strides view compact loop dispatch llmstack; do
   $T $f.typ $f.svg
 done
