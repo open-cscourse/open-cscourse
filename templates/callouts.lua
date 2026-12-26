@@ -1,5 +1,5 @@
 -- ::: 要点 ... ::: 之类的 fenced div 转成 templates/style.typ 里的提示框函数。
-local map = { ["要点"] = "keypoint", ["前沿"] = "frontier", ["参见"] = "seealso", ["注意"] = "caution" }
+local map = { ["要点"] = "keypoint", ["小贴士"] = "tip", ["前沿"] = "frontier", ["参见"] = "seealso", ["注意"] = "caution" }
 function Div(el)
   for _, c in ipairs(el.classes) do
     local f = map[c]

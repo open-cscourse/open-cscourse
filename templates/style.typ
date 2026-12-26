@@ -19,6 +19,7 @@
     body
   })
 #let keypoint(body) = callout("要点", accent, body)
+#let tip(body) = callout("小贴士", rgb("#2B8A3E"), body)
 #let frontier(body) = callout("前沿", rgb("#6741D9"), body)
 #let seealso(body) = callout("参见", ink, body)
 #let caution(body) = callout("注意", rgb("#C92A2A"), body)

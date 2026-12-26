@@ -1,39 +1,44 @@
-# FlagPrism 核函数剖析与调试实验指南
+# FlagPrism 核函数剖析与调试
 
-在通用人工智能计算与国产加速器软件栈中，使用 Triton 等块级核函数编程语言编写自定义算子之后，开发者通常紧接着面临两类最直接的工程问题。第一类是性能剖析问题，即当模型端到端耗时偏高时，如何确认究竟是哪一个核函数拖慢了整体进度、它在运行过程中搬运了多少字节数据。第二类是正确性与数值排错问题，即当核函数输出出现非数值（`NaN`）、无穷大（`Inf`）或精度偏差时，如何在成百上千个并行实例与通道中，把错误精确定位到产生异常的那一条核内语句乃至具体通道下标。
+在深度学习系统中，当模型训练或推理的性能瓶颈下沉到加速卡算子层，或者自定义核函数（kernel）出现非数值（`NaN`）、无穷大（`Inf`）与精度漂移时，传统面向中央处理器（CPU）的剖析与调试手段便会同时失效。一方面，单次模型前向计算可能在后台异步发射数百至上千个核函数，若仅观察主机侧 Python 函数耗时，根本无法分辨哪个核函数受限于片外显存带宽、哪个核函数受限于片上归约计算。另一方面，单个核函数在加速卡上往往由成百上千条并行通道（lane）同时执行，既不能像单线程程序那样随意挂载交互式断点单步跟踪，也难以在经过多层编译器中间表示（IR）变换、循环展开与指令重排之后，直接把底层机器指令的异常还原回高层源代码行。
 
-本实验独立于教材正文，围绕开源多芯片编译与工具生态 FlagTree（面向多种国产加速卡适配的 Triton 3.6 发行版）内置的 FlagPrism 工具集展开，在天数智芯（Iluvatar CoreX）BI-V150 加速卡上完成端到端的核函数性能剖析（Profiler）与核内语句级调试（Debugger）实操。本实验不仅覆盖标准操作流程，还结合真机实测系统梳理了跨芯片工具链在计数器映射、重放开销、双子树指标组织与静态指针证明等方面的真实工程边界。
+为解决跨芯片算子开发中的可观测性难题，开源统一编译栈 FlagTree（支持多种国产加速卡与通用图形处理器的 Triton 3.6 编译器生态）内置了跨硬件核函数观测工具集 FlagPrism。它由宏观性能剖析器（Profiler）与核内语句级调试器（Debugger）两部分组成，向上对开发者保持统一的 Python 与 Triton 语言标注接口，向下通过后端适配层对接不同加速卡的编译器中间表示与厂商硬件探针。
 
-![FlagPrism 双工具在天数智芯 BI-V150 平台上的工作机制对照。左侧 Profiler 依赖外部 CLI 在进程启动时挂载厂商 ixKN 重放探针并输出 Hatchet 性能树，右侧 Debugger 在 Triton 编译期直接向核函数插入采集逻辑，无需外部包裹即可按两级粒度定位数值与访存异常。](fig/workflow.svg){width=94%}
+本章结合天数智芯（Iluvatar CoreX）BI-V150 加速卡上的完整配套实验代码（位于 FlagOS 开源课程仓库 `https://github.com/flagos-ai/OpenCourse` 的 `labs/modules/module-05/iluvatar-corex-bi-v150/FlagPrism` 目录），从跨芯片编译插桩原理、待测 Triton 核函数代码精读、性能剖析与双子树报告判读，一路讲到核内逐语句异常溯源与通道级张量转储，帮助读者建立起异构加速器核函数性能分析与正确性排错的完整方法体系。全套实操命令在单卡容器上的机器执行时间约 15 分钟，配合代码研读与结果分析建议安排 1.5 至 2 学时。
 
-本实验配套的上游实验脚本与基准核函数托管于 FlagOS 开源课程仓库 `https://github.com/flagos-ai/OpenCourse`，对应路径为 `labs/modules/module-05/iluvatar-corex-bi-v150/FlagPrism`（包含 `flagtree_profiler/` 与 `flagtree_debugger/` 两个子目录，分别存放性能剖析脚本 `exp_profiler_tianshu.py`、`exp_basic_usage.py`、`make_gap_charts_profiler.py` 与调试排错脚本 `exp_debugger_tianshu.py`、`exp_catch_nan.py`、`flagprism_report_summary.py`、`make_gap_charts_debugger.py`）。全部命令在配备单张天数智芯 BI-V150 的容器环境中执行仅需约 15 分钟机器运行时间；若用于课堂教学或自学精读，建议预留 1.5 至 2 小时，将重心放在理解重放时间与单次发射时间的差异、双子树 `nan` 单元格的成因以及一级与二级调试报告的配合方法上。
+## FlagPrism 跨芯片观测架构与实验环境
 
-在阅读脚本与日志前，还需先厘清三项贯穿全篇的平台约定。第一，`Iluvatar`、`iluvatar`、`CoreX` 与 `tianshu` 四个名称在命令行参数、目录名与底层日志中交替出现，均指向同一厂商“天数智芯”及其软件栈（实验卡型号为 `BI-V150`）。第二，天数智芯软件栈通过 CUDA 驱动兼容层接入 PyTorch，因此实验脚本中将张量放置在 `"cuda"` 设备并调用 `torch.cuda.synchronize()` 同步均属正常的兼容层复用。第三，FlagPrism 定位于跨芯片统一工具层，它与天数智芯自带的底层硬件探针 `ixKN` 属于上下游协同关系，即上层脚本按统一接口调用 `flagtree.profiler` 或 `flagtree.debugger`，底层由 FlagPrism 驱动 `ixKN` 完成硬件采集并将原始数据整理为可跨加速卡横向对比的统一报告。
+### 编译期源码映射与运行期观测解耦原理
 
-::: 注意
-在正式动手前，请先牢记本实验在天数智芯 BI-V150 平台上最容易引发误判的三项实测现象。第一，上游入门脚本 `exp_basic_usage.py`（步骤 P-2）直接用 Python 运行后生成的 `.hatchet` 文件只包含空根节点，对其调用 `flagtree-profiler-viewer` 必然触发 `IndexError` 崩溃，且该脚本无法与 `--ixkn` 命令行包裹器混用，因此 P-2 仅作接口演示，切勿在此耗费排错时间。第二，`flagtree-profiler --ixkn` 即使成功完成重放并完整写出性能文件，进程退出码依然固定为 `245`，判断成功与否只能依据终端输出的 `profile written out` 提示与生成的 `.hatchet` 文件，切勿在 `set -e` 脚本或自动化流程中依赖 `$?` 退出码。第三，性能查看器打印的每张指标表都有约一半单元格显示为 `nan`，这是脚本注入标签树与底层核函数采集树并存的正常结果。
-:::
+理解核函数剖析与调试工具的核心，在于看清它如何跨越“高层 Python 语法—多层编译器中间表示—底层并行硬件执行”之间的语义鸿沟。在 Triton 编译流水线中，开发者编写的一行核内语句（例如带掩码的块加载 `x = tl.load(x_ptr + offsets, mask=mask, other=0.0)`）在下降过程中会被拆解为标量广播（`tt.splat`）、向量指针偏移（`tt.addptr`）与实际访存指令（`tt.load`）等多个中间表示节点，随后还可能经历指令调度与融合。如果在设备运行期直接把源码字符串塞进显存缓冲区，庞大的文本开销会严重干扰核函数原有的访存行为；反之，如果只采集底层硬件计数而不保留编译映射，事后便无法将测量结果归属回对应的源代码语句。
 
-## 实验环境检查与软件安装
+FlagPrism 通过“编译期静态源码映射”与“运行期紧凑记录缓冲”相分离的双端架构解决这一矛盾，整体数据流如下图所示。
 
-### 实验平台基线与代码准备
+![FlagPrism 的编译期源码映射与运行期观测解耦架构。编译阶段在主机侧保存携带语句与算子编号的静态源码映射表，并向设备核函数织入紧凑的缓冲写指令；运行结束后主机解码器按编号将设备端紧凑记录与可选的厂商硬件探针数据重新关联回高层源码。](fig/architecture.svg){width=94%}
 
-本实验运行于预装天数智芯 CoreX 软件栈的 Linux 容器环境（Ubuntu 24.04，内核 5.4，以 `root` 用户登录）。开始安装前，首先在终端核对加速卡状态、驱动工具链与 Python 环境是否满足以下基线要求。
+在编译阶段，FlagTree 前端抽象语法树（AST）与中间表示转换遍会扫描被观测的核函数，为每个作用域、每条源码语句和每个中间表示算子分配紧凑的整数标识符（`scope_id`、`statement_id` 与 `op_id`），并将源代码文本、行列号、已知数据类型、逻辑张量形状以及访存地址空间等静态元信息保存在主机内存中，构成一张源码映射表（source map）。与此同时，插桩遍将轻量的采集指令织入核函数设备代码；为了把设备端记录缓冲区的地址传给核函数而不改动用户编写的核函数参数签名，运行时仅在需要动态采集的核函数启动接口末尾自动追加一个隐藏控制指针（`debug_launch_hidden_arg`），其余未插桩核函数的调用约定完全不受影响。
 
-| 检查项 | 实测基线配置与核验要点 |
+在运行阶段，Profiler 与 Debugger 站在同一架构底座上按各自关注的问题分路采集，两者的职责分工与运行路径对比如下图所示。
+
+![FlagPrism Profiler 与 Debugger 在天数智芯 BI-V150 平台上的运行路径与分工对照。Profiler 通过外部命令行包裹启动并驱动厂商 ixKN 硬件探针重放核函数，生成 Hatchet 层次性能树；Debugger 在编译期直接将统计与转储指令编入核函数，使用普通 Python 即可逐语句导出数值与地址报告。](fig/workflow.svg){width=94%}
+
+阅读本实验的配套代码与终端日志时，需要了解三项与天数智芯软件栈相关的平台机制。第一，天数智芯在开源工具链中同时拥有 `iluvatar`、`CoreX` 与 `tianshu` 三个等价标识，命令行参数或底层日志中出现任一名称均指代同一平台（实验硬件型号为 `BI-V150`）。第二，CoreX 驱动层实现了与 CUDA 兼容的设备运行时语义，因此配套 PyTorch 与 Triton 脚本中统一使用 `device="cuda"` 分配显存并调用 `torch.cuda.synchronize()` 等待设备流完成。第三，在性能剖析路径上，天数智芯提供底层进程级硬件重放探针 `ixkn-cli`（简称 `ixKN`）；FlagPrism 在此与底层探针协同工作，由 `flagtree-profiler` 命令行包裹器在进程启动时驱动 `ixKN` 采集硬件数据，再将其与编译器中间表示层估算出的读写字节数及上层 Python 作用域汇总为统一的跨平台报告。
+
+### 实验平台基线与软件安装
+
+本实验在配备单张天数智芯 BI-V150 加速卡的 Linux 容器环境（Ubuntu 24.04，root 用户）中进行。动手安装前，可先在终端运行 `ixsmi` 与 `python3.12 --version` 核对软硬件基线。
+
+| 环境要素 | 实验平台基线配置 |
 | --- | --- |
-| 加速卡与驱动（`ixsmi`） | 单张 `Iluvatar BI-V150`（32768 MiB 显存），IX-ML 4.4.0，CoreX 驱动 4.5.0 |
-| 厂商剖析工具 | `/usr/local/corex/bin/` 下存在 `ixsmi`、`ixsys` 与底层重放采集器 `ixkn-cli` |
-| Python 与深度学习库 | `/usr/local/bin/python3.12`（3.12.11），预装适配 CoreX 的 `torch 2.10.0+corex.4.5.0` |
-| 预装科学计算包 | `numpy 1.26.4`（受 `/opt/pip/constraints.txt` 约束 `numpy < 2`）、`matplotlib 3.11.1`、`pandas 3.0.5` |
-| 初始冲突检查 | 环境中不得残留社区版 `triton`；网络需可访问 `resource.flagos.net` 与常规 PyPI 镜像 |
-| 关键环境变量 | 容器已默认导出 `COREX_VERSION=4.5.0`、`LD_LIBRARY_PATH=/usr/local/corex/lib64` 等路径 |
+| 加速卡与驱动（`ixsmi`） | `Iluvatar BI-V150`（32768 MiB 显存），IX-ML 4.4.0，CoreX 驱动 4.5.0 |
+| 厂商底层工具 | `/usr/local/corex/bin/` 目录下包含 `ixsmi`、`ixsys` 与剖析探针 `ixkn-cli` |
+| Python 与框架版本 | `/usr/local/bin/python3.12`（3.12.11），预装 `torch 2.10.0+corex.4.5.0` |
+| 科学计算与绘图库 | 预装 `numpy 1.26.4`（受约束 `numpy < 2`）、`matplotlib 3.11.1`、`pandas 3.0.5` |
+| 系统环境变量 | 已默认导出 `COREX_VERSION=4.5.0` 与 `/usr/local/corex/lib64` 动态库路径 |
 
-实验开始前，从上游仓库 `https://github.com/flagos-ai/OpenCourse` 获取 `labs/modules/module-05/iluvatar-corex-bi-v150/FlagPrism` 目录下的全部文件，将其放置在实验机的工作目录 `/root/flagprism-lab/` 中（确保该目录下直接包含 `flagtree_profiler/` 与 `flagtree_debugger/` 两个文件夹；外层模块的 `setup.sh` 与 `env_corex.sh` 无需执行）。
+首先将开源课程仓库中 `labs/modules/module-05/iluvatar-corex-bi-v150/FlagPrism` 目录拷贝或克隆至实验机的 `/root/flagprism-lab/` 目录。该目录下包含两个独立的实验子目录，其中 `flagtree_profiler/` 存放性能剖析脚本 `exp_profiler_tianshu.py`、`exp_basic_usage.py` 与能力对比绘图脚本 `make_gap_charts_profiler.py`；`flagtree_debugger/` 存放调试主脚本 `exp_debugger_tianshu.py`、异常捕获脚本 `exp_catch_nan.py`、报告汇总可视化工具 `flagprism_report_summary.py` 与对比绘图脚本 `make_gap_charts_debugger.py`。
 
-### 步骤 P-1 与 D-1 安装 FlagTree 与双工具核验
-
-FlagPrism 的性能剖析器与调试器均打包在同一个定制版 FlagTree 安装包中。执行以下命令清理潜在的社区版 `triton` 并从 FlagOS 官方软件源安装适配天数智芯的 `flagtree` 轮子文件（约 360 MB，内网或高速镜像下约 15 秒完成）。
+FlagPrism 的剖析器与调试器在开启联合构建开关（`TRITON_BUILD_FLAGPRISM=ON`）时被统一编译进同一个 FlagTree 预编译轮子（wheel）包中。进入工作目录，先清理可能存在的社区版 `triton` 以免命名空间冲突，再指定 FlagOS 托管软件源安装天数智芯专用构建版本。
 
 ```bash
 cd /root/flagprism-lab
@@ -42,7 +47,7 @@ RES="--index-url=https://resource.flagos.net/repository/flagos-pypi-hosted/simpl
 python3.12 -m pip install flagtree===0.7.1a1+iluvatar3.6 $RES
 ```
 
-安装完成后，依次执行以下六条核验命令，确认 Profiler 原生扩展、命令行工具、Debugger 运行时绑定、核内语言扩展模块以及内置 Triton 版本全部就绪。
+安装完成后，依次验证 Profiler 模块、底层原生采集扩展、两个命令行可执行程序、Debugger 编译与运行时双侧绑定、核内语言扩展模块 `flagtree.language` 以及内置 Triton 版本。
 
 ```bash
 python3.12 -c "import flagtree.profiler as p; print('profiler OK', p.__file__)"
@@ -53,32 +58,119 @@ python3.12 -c "import flagtree.language as ftl; print('ftl OK')"
 python3.12 -c "import triton; print(triton.__version__)"
 ```
 
-正常情况下，终端应输出两个命令行工具路径 `/usr/local/bin/flagtree-profiler` 与 `/usr/local/bin/flagtree-profiler-viewer`，同时打印 `available = True`、`ftl OK` 以及内置 Triton 版本号 `3.6.0`。
+当终端依次打印出 `/usr/local/bin/flagtree-profiler` 与 `/usr/local/bin/flagtree-profiler-viewer` 路径、`available = True`、`ftl OK` 以及版本号 `3.6.0` 时，说明全套编译与观测组件均已就绪。
 
-如果安装核验出现异常，请重点排查两处常见问题。其一，若执行 `pip install` 时遗漏了 `$RES` 参数，`pip` 只会检索容器默认配置的阿里云镜像并报错找不到对应版本。其二，若 `import flagtree.debugger` 失败或 `d.is_available()` 返回 `False`，说明误装了不含运行时绑定的精简轮子，须严格按上述完整版本号 `0.7.1a1+iluvatar3.6` 重新安装。
+::: 小贴士
+安装环节有两处细节值得留意。第一，基础容器通常未预装社区版 `triton`，因此 `pip uninstall` 提示跳过未安装包属于正常现象；但安装 `flagtree` 时切勿遗漏 `$RES` 参数，否则 `pip` 只会检索默认阿里云公共镜像并报错找不到定制包。第二，FlagTree 区分仅含编译器的精简包（core-only）与联合构建包，只有 `d.is_available()` 返回 `True` 才代表编译器侧插桩与运行时侧传输绑定同时可用。
+:::
 
-## 第一部分 核函数性能剖析（Profiler）
+## 待测 Triton 核函数与剖析标注代码精读
 
-### 步骤 P-2 剖析器工作原理、基础接口演示与平台限制
+在启动剖析器之前，有必要先打开 `flagtree_profiler/exp_profiler_tianshu.py` 读懂实验所测量的两个目标核函数及其性能标注结构。只有先算清每个核函数在理论上应当读写多少字节、执行多少次浮点运算、采用何种指针寻址模式，后续面对剖析器与调试器输出的各项指标时才能一眼辨别合理与异常。
 
-FlagPrism Profiler 主要通过三项机制把底层核函数耗时与上层代码结构关联起来。第一项是代码区段打标机制，支持两种模式，其一是 `python` 模式，自动按调用该核函数的源文件、函数名与行号生成标签；其二是本实验主脚本采用的 `shadow` 模式，由开发者在 Python 侧通过 `with profiler.scope("elementwise")` 等上下文语句手工圈定功能模块。第二项是理论数据注入机制，由于硬件探针只测量实际耗时而不了解算子的数学定义，脚本可通过 `hook="triton"` 在核函数发射前配合 `launch_metadata` 注入理论访存字节数（`bytes`）与浮点运算次数（`flops32`），以便对照实测数据评估硬件利用率。第三项是底层采集后端机制，天数智芯使用的 `ixKN` 探针必须在目标进程启动瞬间完成挂载，无法仅靠脚本运行中途调用 `profiler.start()` 激活，因此正式测量必须通过外部命令行工具 `flagtree-profiler --ixkn` 包裹启动。
+### 访存受限核函数 vector_add 与行归约核函数 rmsnorm
 
-除上述基于 `scope` 的标注写法外，官方文档还提供了 `exp_basic_usage.py` 演示另外两种基础会话接口。第一种是整函数包裹剖析 `profiler.profile(func, name=..., context=...)(args)`（当前版本调用后直接返回被测函数的输出张量）；第二种是分段启停剖析，依次调用 `start`、`deactivate`（暂停跳过中间段）、`activate`（恢复统计）与 `finalize`（结束写出），例如脚本内连续执行 15 次向量加法并跳过中间 5 次，设计预期为仅统计首尾共 10 次。由于天数智芯后端不允许同时开启两个会话，脚本在第一种用法末尾显式调用了 `finalize` 后再启动第二种用法。
+实验刻意挑选了计算特征截然不同的两个基础算子作为对照。第一个算子是一维逐元素向量加法 `vector_add_kernel`，其核心源码如下所示。
 
-```bash
-cd /root/flagprism-lab/flagtree_profiler
-python3.12 exp_basic_usage.py
+```python
+@triton.jit(launch_metadata=add_metadata)
+def vector_add_kernel(x_ptr, y_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
+    pid = tl.program_id(axis=0)
+    offsets = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    mask = offsets < n_elements
+    x = tl.load(x_ptr + offsets, mask=mask)
+    y = tl.load(y_ptr + offsets, mask=mask)
+    tl.store(out_ptr + offsets, x + y, mask=mask)
 ```
 
-脚本约 7 秒运行完毕，终端会正常打印两段用法完成提示，并在当前目录下为每种用法生成 `.hatchet`、`.meta.json`、`.timeline.json` 与 `.vendor.json` 四个文件。
+这段代码体现了块级核函数编程的标准范式。主机侧按总元素数 $N = 2^{20}$（即 `1,048,576` 个单精度浮点数）和编译期常量块大小 `BLOCK_SIZE = 1024`，启动一维网格 `(triton.cdiv(n, 1024),)` 共 1024 个并行程序实例。每个实例通过 `tl.program_id(axis=0)` 取得自身块编号 `pid`，与块内连续偏移 `tl.arange(0, BLOCK_SIZE)` 相加后得到长度为 1024 的全局元素下标向量 `offsets`，再通过布尔掩码 `mask = offsets < n_elements` 保护非整除尾块不越界。从硬件负载看，每计算 1 个输出元素需要读取 `x` 与 `y` 各 4 字节、写回 `out` 4 字节，总访存量为 $12\text{ B}$ 而浮点加法仅 1 次，算术强度（每搬运 1 字节所做的浮点运算次数）低至 $1 / 12 \approx 0.083\text{ FLOP/B}$，单次全量运行总共搬运 $2^{20} \times 12 = 12{,}582{,}912\text{ B}$（恰好 $12\text{ MiB}$），属于典型的片外显存带宽受限核函数。
 
-需要特别说明的是，上游原始文档在此处会引导读者用 `flagtree-profiler-viewer` 打开 `basic_profile_fn.hatchet` 与 `basic_region.hatchet` 验证跳过中间段是否生效。在天数智芯 BI-V150 路径上，这两条查看命令必然触发 `viewer.py` 中的 `IndexError`（从空列表弹出元素失败）。直接检查生成的 JSON 文件即可看清原因，其中 `.hatchet` 仅包含一个没有任何子节点与指标的空 `ROOT` 节点，而 `.vendor.json` 中的降级原因字段明确指出天数智芯的 `ixKN` 属于外部进程级采集器，必须通过 `flagtree-profiler --ixkn` 包裹启动才能拿到设备侧数据。然而若尝试用 `flagtree-profiler --ixkn` 包裹 `exp_basic_usage.py`，由于脚本内部的 `profiler.profile()` 会开启独立会话，又会与命令行包裹器的单会话限制冲突并报错中止（即使删去第二段区域剖析与末尾 `finalize()` 调用亦然）。因此，步骤 P-2 的正确处理方式是理解打标原理并通过终端输出熟悉两种 Python 接口语义，不对其生成文件调用查看器，直接进入步骤 P-3 获取真实性能数据。
+第二个算子是大语言模型中广泛使用的均方根归一化 `rmsnorm_kernel`。给定形状为 $(M, K) = (2048, 1024)$ 的二维输入张量 $X$ 与长度为 $K$ 的缩放权重向量 $w$，它对每一行独立计算 $\text{RMS}(x) = \sqrt{\frac{1}{K}\sum_{j=0}^{K-1} x_j^2 + \epsilon}$ 并输出归一化结果，源码如下所示。
 
-### 步骤 P-3 运行正式剖析实验与重放采集
+```python
+@triton.jit(launch_metadata=rmsnorm_metadata)
+def rmsnorm_kernel(x_ptr, w_ptr, out_ptr, n_rows, n_cols, eps,
+                   BLOCK_SIZE: tl.constexpr):
+    row = tl.program_id(axis=0)
+    cols = tl.arange(0, BLOCK_SIZE)
+    mask = cols < n_cols
 
-正式实验脚本 `exp_profiler_tianshu.py` 包含两个典型的 Triton 核函数，一个是典型的访存带宽受限算子 `vector_add`（向量逐元素加法），另一个是包含归约求和与平方根运算的 `rmsnorm`（均方根归一化）。
+    x = tl.load(x_ptr + row * n_cols + cols, mask=mask, other=0.0)
+    xf = x.to(tl.float32)
+    mean_sq = tl.sum(xf * xf, axis=0) / n_cols
+    rstd = 1.0 / tl.sqrt(mean_sq + eps)
 
-建议先用普通 Python 直接运行一次，既验证核函数能否顺利完成即时编译（JIT），又留存一份未经多次重放的单次发射基准文件供后续对比。
+    w = tl.load(w_ptr + cols, mask=mask, other=0.0)
+    out = (xf * rstd).to(x.dtype) * w
+    tl.store(out_ptr + row * n_cols + cols, out, mask=mask)
+```
+
+与向量加法相比，`rmsnorm_kernel` 在任务划分、计算密度和指针构造三方面都有显著变化。第一，主机侧按行数启动 `grid = (n_rows,)` 共 2048 个实例，并将 `BLOCK_SIZE` 取为不小于列宽 `n_cols` 的最小二的幂（此处恰好为 1024），使单个程序实例能够把整行数据一次性读入片上寄存器与高速缓冲完成块内归约 `tl.sum`，省去了多次往返片外显存的中间结果落地；注意掩码越界填充值必须显式设为 `other=0.0`，否则未初始化通道的垃圾值会污染平方和归约结果。第二，每个元素依次经历平方、归约累加、乘倒数标准差与乘缩放权重约 4 次浮点运算，算术强度提升至约 $0.33\text{ FLOP/B}$，同时多出了块内跨通道树形归约与超越函数开方开销。第三，它的行元素地址表达式为 `x_ptr + row * n_cols + cols`，基地址偏移包含运行期标量乘法 `row * n_cols`，这与 `vector_add` 的纯一维仿射连续偏移在编译器静态分析难度上存在本质区别，直接关联后文第四节调试器的地址可证性表现。两个核函数的结构与访存特征对比如下图所示。
+
+![实验两个核心 Triton 核函数的任务划分、算术强度与指针链形态对比。左侧 vector_add 采用编译期可证的一维仿射连续指针且完全受限于访存带宽，右侧 rmsnorm 按行驻留片上执行平方和归约并采用二维运行期跨步指针。](fig/kernels_mem.svg){width=94%}
+
+### 理论指标注入钩子与层次化语义作用域
+
+仅仅采集底层核函数的名字和耗时并不足以回答“算子究竟跑得快不快，以及它是被模型的哪一个高层阶段调用的”。为此，`exp_profiler_tianshu.py` 结合了 FlagPrism Profiler 的两项核心编程接口。
+
+第一项是通过 `@triton.jit(launch_metadata=...)` 挂载发射元数据回调函数（须在开启剖析器时配合 `hook="triton"` 生效）。硬件探针并不知道某个核函数在算法意义上应当做多少次有效运算，而回调函数可以在每次发射前根据输入张量维度精确计算出理论浮点运算量 `flops32` 与理论访存字节数 `bytes` 并注入报告树。
+
+```python
+def add_metadata(grid, metadata, args):
+    n = args["n_elements"]
+    return {
+        "name": "vector_add",
+        "flops32": float(n),
+        "bytes": int(n * 4 * 3),
+    }
+
+def rmsnorm_metadata(grid, metadata, args):
+    rows, cols = args["n_rows"], args["n_cols"]
+    return {
+        "name": "rmsnorm",
+        "flops32": float(rows * cols * 4),
+        "bytes": int(rows * cols * 4 * 3),
+    }
+```
+
+第二项是代码区段语义打标。FlagPrism 支持两种上下文组织模式，一种是 `context="python"` 模式，自动按核函数被调用时的 Python 文件名、函数名与行号生成调用栈标签；另一种是脚本所采用的 `context="shadow"` 模式，由开发者通过 `profiler.scope`、`profiler.cpu_timed_scope` 与 `profiler.state` 主动构建清晰的业务模块层次，如下所示。
+
+```python
+    # 先做一次预热并同步，避免首次即时编译耗时混入正式剖析区间
+    vector_add(x, y)
+    rmsnorm(m, w)
+    torch.cuda.synchronize()
+
+    # scope 第二个参数可附加该业务区段自定义的理论指标字典
+    with profiler.scope("elementwise", {"bytes": n * 4 * 3}):
+        for _ in range(20):
+            out_add = vector_add(x, y)
+
+    with profiler.scope("normalization"):
+        with profiler.cpu_timed_scope("rmsnorm_host"):
+            for _ in range(20):
+                out_norm = rmsnorm(m, w)
+
+    # state 用于在调用路径末尾追加状态后缀，方便按阶段分类聚合
+    with profiler.scope("mixed"):
+        with profiler.state("fused_region"):
+            with profiler.scope("add_in_mixed"):
+                vector_add(x, y)
+            with profiler.scope("norm_in_mixed"):
+                rmsnorm(m, w)
+```
+
+同目录下的辅助脚本 `exp_basic_usage.py` 还展示了另外两种纯 Python 侧会话控制接口，即包裹整函数的 `profiler.profile(my_workload, name="basic_profile_fn", context="python")(x, y)`（在当前天数后端上直接返回被测函数计算得到的输出张量，随后需调用 `profiler.finalize()` 关闭会话），以及允许中途暂停跳过无关区段的 `start`、`deactivate`、`activate` 与 `finalize` 组合。运行 `python3.12 exp_basic_usage.py` 观察终端打印即可快速熟悉这两组会话接口的调用生命周期。
+
+::: 小贴士
+在天数智芯 BI-V150 平台上，`exp_basic_usage.py` 仅适合在终端运行以了解会话生命周期，不要对其产出的 `basic_profile_fn.hatchet` 或 `basic_region.hatchet` 调用 `flagtree-profiler-viewer`。原因在于天数底层的 `ixKN` 硬件采集器属于外部进程级探针，不通过命令行包裹器启动时，纯 Python 内嵌会话写出的 `.hatchet` 文件只包含空的 `ROOT` 节点（同目录下的 `.vendor.json` 会在 `degrade_reasons` 字段说明需由外部包裹器提供厂商数据），查看器读取空树时会触发 `IndexError`；反之，由于命令行包裹器自身已经接管了全局唯一会话，也不能再用 `flagtree-profiler --ixkn` 去包裹内部自行开关多段会话的 `exp_basic_usage.py`。正式采集设备性能数据时，统一采用 `exp_profiler_tianshu.py` 的 `scope` 作用域写法配合外部命令行包裹器即可。
+:::
+
+## 核函数性能剖析实操与数据解读（Profiler）
+
+### 步骤一 单次直跑基准与受控硬件重放采集
+
+进入 `flagtree_profiler` 目录后，推荐分两步执行采集。第一步先不挂载 `ixKN` 硬件重放探针，直接用 Python 运行一次主脚本，既完成 Triton 核函数的首次即时编译（JIT）与功能核验，又留存一份仅反映进程内中间表示（IR）采集路径的单次发射耗时基准文件。
 
 ```bash
 cd /root/flagprism-lab/flagtree_profiler
@@ -86,119 +178,158 @@ python3.12 exp_profiler_tianshu.py
 cp prof_tianshu.hatchet prof_tianshu_direct.hatchet
 ```
 
-首次运行耗时约 75 秒，绝大部分时间消耗在首次 Triton 核函数编译上，期间终端没有任何输出，请耐心等待直至打印出 `profile written out` 提示行。注意先将生成的 `prof_tianshu.hatchet` 备份为 `prof_tianshu_direct.hatchet`，防止被下一步覆盖。
+此处随手把直跑生成的 `prof_tianshu.hatchet` 复制备份为 `prof_tianshu_direct.hatchet`，以免被下一步的正式重放测量覆盖。
 
-随后使用 `flagtree-profiler --ixkn` 启动挂载厂商 `ixkn-cli` 探针的正式重放测量。该命令既可按最简形式运行（耗时约 82 秒，触发 48 轮核函数重放），也可附加范围控制参数精确限定采集设备与重放次数（耗时约 81 秒，精确执行 20 轮重放，下文实测数据均取自这一受控命令）。
+第二步启动挂载 `ixKN` 探针的正式硬件剖析。为了采集多个性能计数器组，底层硬件探针需要对每次拦截到的核函数执行多轮重放（kernel replay）。如果使用最简命令 `flagtree-profiler --ixkn -b iluvatar -c shadow -k triton -n prof_tianshu exp_profiler_tianshu.py`，探针会对脚本内的全部核函数发射执行完整重放（实测共 48 轮，耗时约 82 秒）。在实际工程中，通常附加范围限定参数跳过最初的预热发射并限制最大采集发射次数，以大幅缩短剖析等待时间。
 
 ```bash
-# 最简形式（不限制重放次数）
-flagtree-profiler --ixkn -b iluvatar -c shadow -k triton -n prof_tianshu exp_profiler_tianshu.py
-
-# 推荐的受控形式（跳过前 2 次预热发射，仅重放测量 20 次并导出底层报告）
 flagtree-profiler --ixkn -b iluvatar -c shadow -k triton -n prof_tianshu \
   --ixkn-devices 0 --ixkn-section all --ixkn-launch-skip 2 --ixkn-launch-count 20 \
   --ixkn-export-profile prof_tianshu.ixkn exp_profiler_tianshu.py
 ```
 
-命令中各核心参数的作用汇总如下表所示。
+命令中各参数的分工十分清晰。`-b iluvatar` 指定天数后端（写 `tianshu` 或 `corex` 完全等价）；`-c shadow` 与 `-k triton` 分别激活前文代码中的 `profiler.scope` 语义树和 `launch_metadata` 理论指标钩子；`--ixkn-devices 0` 与 `--ixkn-section all` 指定采集 0 号卡上的全部可用指标集；`--ixkn-launch-skip 2` 与 `--ixkn-launch-count 20` 跳过前 2 次预热发射并精确采集后续 20 次发射；`--ixkn-export-profile` 则将底层 `ixkn-cli` 的原始重放记录一并落盘备份（机器较忙时可先将 `--ixkn-launch-count` 设为 `4` 快速验证整条链路）。
 
-| 参数选项 | 功能说明 |
-| --- | --- |
-| `--ixkn` | 启用天数智芯 `ixKN` 外部进程硬件重放探针（天数平台必选） |
-| `-b iluvatar` | 指定后端类型（填写 `iluvatar`、`tianshu` 或 `corex` 等价，日志内部统一转为 `tianshu`） |
-| `-c shadow` | 选用 `shadow` 语义打标模式，与脚本内的 `profiler.scope(...)` 对应 |
-| `-k triton` | 开启 Triton 核函数钩子，使脚本注入的 `bytes` 与 `flops32` 理论指标生效 |
-| `-n prof_tianshu` | 指定输出文件前缀，生成 `prof_tianshu.hatchet` 等系列结果文件 |
-| `--ixkn-devices 0` / `--ixkn-section all` | 限定仅采集 0 号加速卡，并开启当前后端支持的全部指标组 |
-| `--ixkn-launch-skip 2` / `--ixkn-launch-count 20` | 跳过前 2 次预热核函数发射，随后至多采集 20 次发射以缩短等待时间 |
-| `--ixkn-export-profile prof_tianshu.ixkn` | 导出 `ixKN` 原始重放数据文件（实际落盘自动附加 `.ixkn-rep` 后缀） |
+::: 小贴士
+执行上述两步采集时，请留意四项实机运行特征。第一，首次运行脚本时 Triton 需要后台编译两个核函数，终端会静默等待约 70 至 80 秒才打印 `profile written out: prof_tianshu.hatchet (aggregated)`，属于正常的后台即时编译过程。第二，`flagtree-profiler --ixkn` 成功跑完并完整写出文件后，进程退出状态码仍固定为 `245`，若将其写入自动化脚本切勿开启 `set -e` 或用 `$?` 判成败，应直接检查 `.hatchet` 文件是否非空。第三，重放日志前两行出现的超长 C++ 模板核函数名来自 `torch.randn` 初始化随机输入张量的过程；若想在大型脚本中彻底滤除框架初始化核函数，可额外加上 `--ixkn-kernel-name` 正则过滤参数。第四，`--ixkn-export-profile prof_tianshu.ixkn` 实际落盘的文件名会自动附带后缀，即 `prof_tianshu.ixkn.ixkn-rep`，同时日志中打印的 `HOST MEMORY` 重放提示说明当前路径因涉及主机侧内存交互而未读取加速卡内部硬件计时器，仅保留主机侧同步发射耗时。
+:::
 
-观察终端日志与目录产物时，需要准确辨别以下四项工程细节。第一，命令成功结束后进程退出码为 `245`，只要看到末尾输出 `profile written out` 且生成的 `prof_tianshu.hatchet` 非空即代表剖析成功。第二，重放日志开头出现的两个带有极长 C++ 模板名的核函数来自 PyTorch 生成随机输入张量的 `torch.randn`，属于前置数据准备步骤。第三，日志中会打印一条关于主机锁页内存（`HOST MEMORY`）可能导致核函数重放异常的警告，这正是当前路径无法读取加速卡内部硬件计时器、仅保留主机侧发射耗时的直接原因。第四，参数 `--ixkn-export-profile prof_tianshu.ixkn` 实际落盘的文件名带有固定后缀，即 `prof_tianshu.ixkn.ixkn-rep`（约 127 至 221 KB）。若机器负载较高导致运行缓慢，可先将 `--ixkn-launch-count` 调小为 `4` 快速走通流程。
+### 步骤二 Hatchet 性能树查询与双子树结构解读
 
-### 步骤 P-4 至 P-6 安装查看器与解读双树性能数据
-
-生成的 `.hatchet` 文件采用劳伦斯利弗莫尔国家实验室开源的 Hatchet 层次化性能树格式。首次查看前需安装 `llnl-hatchet` 依赖包（耗时约 1 分钟）。
+剖析生成的 `.hatchet` 文件本质上是包含层次调用树与节点指标字典的 JSON 文件，配套查看器 `flagtree-profiler-viewer` 依赖开源性能分析库 `llnl-hatchet` 对其做树状渲染、筛选与排序。首次查看前先安装该依赖库。
 
 ```bash
 pip install llnl-hatchet
 ```
 
-安装过程中，`pip` 会将容器预装的 `pandas` 从 `3.0.5` 降级至 `2.3.3`，并打印一条 `torchdebug` 版本依赖冲突警告；本实验全程不涉及 `torchdebug`，该警告可安全忽略。
-
-安装完成后，按顺序执行以下查询命令，先复现直接套用英伟达指标名的常见错误，再查询本平台真实支持的指标清单与具体数值。
+不同加速卡后端导出的性能指标集合差异很大。使用查看器的第一条铁律是**永远先用 `--list` 列出当前文件内真实存在的指标名称**，再挑选指标传入 `-m` 查询。
 
 ```bash
-# 故意复现常见错误（当前平台不存在名为 time 的指标，会抛出 RuntimeError）
-flagtree-profiler-viewer -m time/ns prof_tianshu.hatchet
-
-# 第一步永远是先列出当前文件内真实可用的全部指标名称
 flagtree-profiler-viewer --list prof_tianshu.hatchet
+```
 
-# 查询主机侧核函数发射耗时与脚本记录的 CPU 耗时，并按数值排序
+在 BI-V150 上，`--list` 会列出两类指标。第一类是 19 项包含性指标（inclusive metrics，在报表中标有 `(inc)`，意味着子节点的数值会向上汇总累加到父节点上），涵盖脚本注入的 `bytes` 与 `flops32`、主机侧核函数发射耗时 `flagtree.ir.host_launch_duration_ns`、中间表示层统计的读写字节 `flagtree.ir.memory_read_bytes` / `flagtree.ir.memory_write_bytes` / `flagtree.ir.memory_access_bytes` 等；第二类是 1 项排他性指标（exclusive metric，标有 `(exc)`，仅统计当前节点自身而不向父节点累加以免重复计时），即 `cpu_time`（此外像 `device_id` 这类静态属性在报表中标为 `(pty)`，同样不参与累加）。
+
+::: 小贴士
+安装与查询时有两个常见小坑。其一，查看器依赖的 PyPI 包名是 `llnl-hatchet`（切勿误装同名无关包 `hatchet`）；安装时 `pip` 会将镜像预装的 `pandas` 从 `3.0.5` 调整至 `2.3.3` 并提示一条 `torchdebug` 版本约束警告，本实验全程不用到 `torchdebug`，可放心忽略。其二，切勿照搬英伟达文档直接运行 `-m time/ns`，当前平台没有名为 `time` 的指标，直接运行会立即抛出 `RuntimeError: Metric time is not found`。
+:::
+
+确认指标名称后，依次查询核函数耗时与脚本注入的理论业务量，并用 `-i` 参数演示按关键字过滤节点。
+
+```bash
 flagtree-profiler-viewer -m flagtree.ir.host_launch_duration_ns,cpu_time/ns prof_tianshu.hatchet --print-sorted
-
-# 查询脚本显式注入的理论访存字节数与单精度浮点运算次数
 flagtree-profiler-viewer -m bytes,flops32 prof_tianshu.hatchet --print-sorted
-
-# 按名称过滤仅查看与 rmsnorm 相关的节点（更多命令行选项可通过 -h 查看）
 flagtree-profiler-viewer -m flagtree.ir.host_launch_duration_ns prof_tianshu.hatchet -i "rmsnorm"
 ```
 
-阅读查看器输出时，每个指标名后方会标注该指标在调用树上的聚合语义后缀。标注 `(inc)`（或无后缀）代表包含性指标，即子节点数值可向上累加至父节点（如发射耗时与字节数）；标注 `(exc)` 代表排他性指标，仅统计当前节点自身而不向上累加以免重复计算（如 `cpu_time`）；标注 `(pty)` 则代表静态属性字段（如设备编号 `device_id`），同样不参与累加。在 BI-V150 实测中，`--list` 共列出 19 项包含性指标（除性能与访存指标外，还预留了若干 `flagtree.internal.*` 内部字段）和 1 项排他性指标 `cpu_time`。
+在 BI-V150 上，前两条查询会打印出如下结构清晰的层次树（节选核心节点）。
 
-阅读上述两条核心查询输出的树状表时，所有初学者都会注意到同一现象，即无论查哪一组指标，树中总有一半节点显示为 `nan`。其底层成因如下图所示。
+```text
+Metrics: flagtree.ir.host_launch_duration_ns (inc) | cpu_time/ns (inc)
+275429297.000 nan ROOT
+├─ nan nan elementwise
+│  └─ nan nan vector_add
+├─ nan nan normalization
+│  └─ nan 47054669704.000 rmsnorm_host
+├─ 151923300.000 nan rmsnorm_kernel
+│  ├─ nan nan 11:tt.load load
+│  └─ ...
+└─ 123505997.000 nan vector_add_kernel
+```
 
-![prof_tianshu.hatchet 内部的双子树结构。脚本侧语义标签树与底层核函数重放树共同挂载在 ROOT 下却互不合并，各自只携带自身来源的指标列，致使另一棵子树在查询时显示为 nan。](fig/profiler_trees.svg){width=94%}
+```text
+Metrics: bytes (inc) | flops32 (inc)
+843055104.000 207618048.000 ROOT
+├─ 264241152.000 20971520.000 elementwise
+│  └─ 251658240.000 20971520.000 vector_add
+├─ 503316480.000 167772160.000 normalization
+│  └─ 503316480.000 167772160.000 rmsnorm_host
+└─ nan nan vector_add_kernel
+```
 
-结合实测数字，还需要重点看清三组关键对比，这也是课堂上最值得深入讨论的剖析结论。
+仔细对照这两段输出，可以发现每张表里都恰好有一半节点显示为 `nan`。这正是前文多源观测架构的自然体现，其内部树结构如下图所示。
 
-1. **重放累加耗时与真实单次发射耗时的区别**。在 20 轮 `ixKN` 重放生成的 `prof_tianshu.hatchet` 中，`rmsnorm_kernel` 与 `vector_add_kernel` 的 `host_launch_duration_ns` 分别高达约 `1.519e8 ns`（`151.92 ms`）和 `1.235e8 ns`（`123.51 ms`），根节点总计 `275.43 ms`；而在步骤 P-3 事先备份的直跑文件 `prof_tianshu_direct.hatchet` 上执行同样查询，两者的真实单次发射耗时其实只有 `320,656 ns`（`0.32 ms`）与 `381,527 ns`（`0.38 ms`）。原因在于 `ixKN` 为了采集硬件事件将每个核函数反复重放了数十次，报告中的数值是所有重放轮次的累加值，绝不能直接当作单次核函数执行速度引用；同理，`rmsnorm_host` 上显示的 `47.05 s`（直跑为 `45.30 s`）`cpu_time` 统计的是整个外层测试区段的挂钟时间，不能直接当作主机 CPU 的算术耗时。
+![prof_tianshu.hatchet 中的双子树并存机制。Python 侧通过 scope 与 launch_metadata 构造的语义标签树和底层运行时按核函数名构造的采集树共同挂在 ROOT 下但互不合并，各自只填充本路径采集的指标列。](fig/profiler_trees.svg){width=94%}
+
+在第一张耗时表中，理论字节数全部对得上代码精读时的手算结果。单次 `vector_add` 注入 $12{,}582{,}912\text{ B}$，循环 20 次得到子节点 `251,658,240 B`，再加上外层 `with profiler.scope("elementwise", {"bytes": n * 4 * 3})` 额外注入的 1 次 `12,582,912 B`，父节点精确汇总为 `264,241,152 B`；`rmsnorm` 单次 $2048 \times 1024 \times 12 = 25{,}165{,}824\text{ B}$，循环 20 次精确汇总为 `503,316,480 B`。
+
+### 步骤三 重放耗时对比、指令级访存分解与能力图谱
+
+为什么在 `ixKN` 报告中，仅搬运十余兆字节的 `rmsnorm_kernel` 与 `vector_add_kernel` 发射耗时分别高达 `151.92 ms` 与 `123.51 ms`，而 `rmsnorm_host` 的 `cpu_time` 甚至达到 `47.05 s`？把步骤一事先备份的单次直跑文件 `prof_tianshu_direct.hatchet` 拿出来做一次对照查询，再进一步展开核函数内部的中间表示指令访存字节，答案便水落石出。
 
 ```bash
-# 对比无 ixKN 重放的真实单次主机发射耗时，以及查看核内指令级读写字节分解
 flagtree-profiler-viewer -m flagtree.ir.host_launch_duration_ns,cpu_time/ns prof_tianshu_direct.hatchet --print-sorted
 flagtree-profiler-viewer -m flagtree.ir.memory_read_bytes,flagtree.ir.memory_write_bytes prof_tianshu.hatchet
 ```
 
-2. **理论注入字节数与核内指令访存分解的印证**。在 `bytes` 与 `flops32` 查询中，单次 `vector_add` 的理论访存量为 `12,582,912` 字节（三个百万元素单精度张量共 $3 \times 2^{20} \times 4 = 12\text{ MiB}$），20 次循环加标签累计 `264,241,152` 字节；单次 `rmsnorm` 为 `25,165,824` 字节。而在第二条指令级访存查询中，展开 `rmsnorm_kernel` 可以看到 `11:tt.load` 与 `13:tt.reduce` 等 Triton 中间表示（IR）指令子节点，其中 `tt.load` 准确记录了读取字节数（`8,388,608` 字节），但所有指令子节点的耗时均为 `nan`。换言之，当前平台支持**指令级访存量分解**，尚不支持指令级耗时分解。
+直跑文件输出的 `rmsnorm_kernel` 与 `vector_add_kernel` 耗时分别为 `320,656 ns`（`0.321 ms`）与 `381,527 ns`（`0.382 ms`）。这才是无重放干扰下真实的主机侧核函数发射耗时；而在挂载 `ixKN` 时，探针在测量区间内对核函数做了数十轮硬件重放，既把每次重放的发射耗时全部累加进了百毫秒级的报告数字，也把漫长的设备重放等待一并计入了外层 `cpu_timed_scope` 的挂钟时间（约 45 至 47 秒）。因此在解读任何基于核函数重放的剖析报告时，重放模式下的时间只用于观察不同核函数之间的相对轻重，绝不能直接当作线上单次执行的真实延迟。
 
-3. **直跑模式无法令耗时落回语义标签树**。无论采用 `--ixkn` 重放还是普通 `python3.12` 直跑，耗时指标始终只挂在 `*_kernel` 子树上，永远不会自动合并到 `elementwise` 或 `normalization` 语义标签节点上。
+同时，第二条读写字节查询会在 `rmsnorm_kernel` 节点下方展开 `11:tt.load`、`13:tt.reduce` 等 Triton IR 指令子节点，其中 `11:tt.load` 准确报告了读取输入矩阵 $2048 \times 1024 \times 4 = 8{,}388{,}608\text{ B}$ 的访存量，而所有子指令节点的耗时列均为 `nan`。这说明当前编译插桩路径已经能够提供精确到**核内单条访存指令的数据流量分解**。
 
-### 步骤 P-7 生成预期与实测能力对比图
-
-第一部分最后一步运行辅助绘图脚本，生成四张反映跨平台剖析器预期目标与当前实测落差的对比图表。
+最后运行能力对比绘图脚本，生成 `gap_1_radar.png`（多维能力雷达图）、`gap_2_injected.png`（理论注入零偏差验证）、`gap_3_duration.png`（双核重放耗时对比）与 `gap_4_availability.png`（平台指标可用性矩阵）四张总结图，直观回顾当前路径下哪些指标可直接依赖、哪些细粒度硬件计数器（如卡内真实周期、显存带宽利用率与流多处理器占用率）受限于不同芯片私有硬件监控单元而暂未开放。
 
 ```bash
 python3 make_gap_charts_profiler.py
 ```
 
-脚本约 5 秒即可生成四张对比图，其中 `gap_1_radar.png` 用雷达图对比预期与实测各维度能力（`cpu_time` 掺入重放耗时以及耗时未挂上语义标签两项明显内凹），`gap_2_injected.png` 验证脚本注入的理论字节与运算量和公式计算完全等高零偏差，`gap_3_duration.png` 对比两个核函数的主机侧重放累加发射耗时，`gap_4_availability.png` 则以矩阵列出卡内真实执行时间、带宽利用率、占用率、硬件指令数四项英伟达私有计数器在当前路径上缺失（NO），而发射耗时、指令访存分解、读写字节、CPU 挂钟时间与理论值注入五项已完整就绪（YES）。容器已预装 `matplotlib` 与 `numpy`，且脚本自带英文字体回退逻辑，因此不会出现中文方块乱码。阅读图表时需注意，脚本内部绘制的是脚本作者预先硬编码的某次历史运行数值（例如图 3 标注为 `152.7 ms` 与 `124.4 ms`），不动态读取你刚刚生成的 `.hatchet` 文件，与本次实测值（`151.92 ms` 与 `123.51 ms`）在百分之一误差范围内吻合（上游文档曾设想通过 `--replay-mode application` 获取卡内时间，但当前 `flagtree-profiler` 命令行并未暴露该透传参数）。
+::: 小贴士
+`make_gap_charts_profiler.py` 与下一节的 `make_gap_charts_debugger.py` 均使用内置基准实验数值绘制平台能力参考图（镜像无中文字体时会自动平滑回退为清晰的英文图例），用于辅助课堂直观讲解跨芯片剖析器的指标覆盖版图；若想替换为自己修改参数后的测量值，直接编辑脚本顶部的常量字典重新运行即可。
+:::
 
-## 第二部分 核函数数值与访存调试（Debugger）
+## 核内语句插桩与多级排错实操（Debugger）
 
-### 步骤 D-2 调试器工作原理、采集级别与配置参考
+定位出慢核函数或发现模型输出异常之后，下一步就要深入核函数内部核查每一条语句的计算结果与访存地址。与必须在进程启动瞬间从外部挂载的 `ixKN` 探针不同，FlagPrism Debugger 完全通过 FlagTree 编译期中间表示插桩与进程内运行时传输工作，因此无需任何外部命令行包裹器，直接用 `python3.12` 运行目标脚本即可。
 
-传统 CPU 调试器依赖断点与单步停机，而在成百上千条通道并发执行的加速卡核函数内部，标准 `print` 与交互式单步往往难以介入。FlagPrism Debugger 采用“核内定向插桩加事后结构化导出”的工作方式，在核函数执行期间自动记录被标记语句的计算结果与读写内存地址，运行结束后导出完整报告供逐行核对。
+### 核内定向采集接口与配置体系
 
-这套机制在代码上由主机 Python 侧与设备核函数侧分工配合。主机侧通过 `import flagtree.debugger as debugger` 负责全局配置（`configure`）、开启采集管线（`activate`，必须在待调试核函数首次编译前调用）、关闭管线（`deactivate`）以及读取导出报告；核函数侧则通过 `import flagtree.language as ftl`，在 `@triton.jit` 函数内部用 `ftl.debug_collect_start(level=..., addr_level=...)` 与 `ftl.debug_collect_end()` 精确圈定需要采集的语句区间（未圈定的核内代码与外部 PyTorch 算子均不记录）。在天数智芯、昇腾等后端上，激活调试器后编译器仅向显式声明支持调试隐藏参数的核函数追加一个隐藏控制指针（`debug_launch_hidden_arg=True`），不会破坏其他普通核函数的启动调用约定。
+打开 `flagtree_debugger/exp_debugger_tianshu.py`，可以看到一套标准的核内调试配置与插桩代码由主机侧管线初始化和核内区间标记两部分组成。
 
-调试器的采集开销与信息详略由数值级别 `level`（环境变量 `FLAGTREE_DEBUGGER_RECORD_LEVEL`）和地址级别 `addr_level`（环境变量 `FLAGTREE_DEBUGGER_ADDR_LEVEL`）两个旋钮共同控制，`debugger.configure(...)` 则负责管理底层缓冲区容量与导出行为，核心参数汇总如下表所示。
+```python
+RECORD_LEVEL = int(os.environ.get("FLAGTREE_DEBUGGER_RECORD_LEVEL", "1"))
+ADDR_LEVEL = int(os.environ.get("FLAGTREE_DEBUGGER_ADDR_LEVEL", "1"))
+RECORD_LEVEL_CE = tl.constexpr(RECORD_LEVEL)
+ADDR_LEVEL_CE = tl.constexpr(ADDR_LEVEL)
 
-| 配置类别与参数名 | 取值或默认值 | 作用与工程约束 |
+debugger.configure(
+    output_dir= Path("/tmp/flagtree_debugger_tianshu"),
+    record_capacity=4096,
+    export_raw_records=False,
+)
+# 必须在待调试的 Triton 核函数首次编译之前激活调试管线
+debugger.activate(level=RECORD_LEVEL, addr_level=ADDR_LEVEL)
+
+@triton.jit
+def vector_add_kernel(x_ptr, y_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
+    pid = tl.program_id(0)
+    offsets = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    mask = offsets < n_elements
+
+    ftl.debug_collect_start(level=RECORD_LEVEL_CE, addr_level=ADDR_LEVEL_CE)
+    x = tl.load(x_ptr + offsets, mask=mask, other=0.0)
+    y = tl.load(y_ptr + offsets, mask=mask, other=0.0)
+    tl.store(out_ptr + offsets, x + y, mask=mask)
+    ftl.debug_collect_end()
+```
+
+这段代码中有三项设计值得特别注意。第一，调试器只采集 `@triton.jit` 核函数内部被 `ftl.debug_collect_start` 与 `ftl.debug_collect_end` 夹住的那一段 Triton 语句（标记参数必须作为编译期常量 `tl.constexpr` 传入），未圈定的核内辅助代码与外层 PyTorch 算子均不产生记录，从而把设备缓冲开销严格限制在可疑代码段内。第二，`debugger.activate()` 必须在核函数首次即时编译前调用，这样编译器才会把记录逻辑织入生成的设备二进制码。第三，核函数执行并同步完成后，脚本既可以到 `output_dir` 目录直接阅读落盘报告，也可以在 Python 中调用 `debugger.take_exported_runs()`（取出运行元数据字典列表并清空内部队列；若想保留队列则用 `peek_exported_runs()`）以编程方式获取 `report_path`、`json_report_path`、`op_log_report_path` 等文件路径。
+
+调试器的采集粒度与底层缓冲行为由以下核心参数共同控制。
+
+| 参数名称 | 取值范围或默认值 | 含义与编译运行约束 |
 | --- | --- | --- |
-| `level`（数值采集级别） | `1`（默认）/ `2` | `1` 仅采集每条语句的统计摘要（元素数、`nan`/`inf`/`zero` 计数、均值、极值、L2 范数）；`2` 额外将完整张量数值转储为 `.npy` 文件 |
-| `addr_level`（地址采集级别） | `0` / `1`（默认）/ `2` | `0` 不采地址；`1` 采集 `load`/`store` 首尾地址、步长、跨度、活跃通道数与连续性模式摘要；`2` 在 `level=2` 且后端可证时额外转储每通道完整地址 `.npy` |
-| `output_dir` | `/tmp/flagtree_debugger_manual` | 报告落盘目录；设为 `None` 可关闭自动落盘，但 `level=2` 下严禁为 `None` |
-| `record_capacity` | `1024` | 设备侧记录槽位上限；若报告中 `overflow_count` 非零说明槽位不足被截断，须调大重跑 |
-| `export_mode` | `POST_KERNEL_EXPORT` | 默认核函数结束后导出，亦支持流式导出 `STREAMING_EXPORT` |
-| `export_on_error` / `export_raw_records` | `False` / `False` | 控制核函数报错后是否仍尝试导出，以及是否额外写出解码后的原始记录侧车文件 `_raw_records.txt` |
-| `timeline` | `False` | 设备指令时间戳时间线开关（当前仅在英伟达与昇腾路径生效，天数 BI-V150 路径暂未启用） |
+| `level` | `1`（默认）/ `2` | `1` 仅记录语句级统计摘要（元素数、`nan`/`inf`/`zero` 计数、均值、极值、L2 范数）；`2` 额外将完整张量值导出为 `.npy` |
+| `addr_level` | `0` / `1`（默认）/ `2` | `0` 关闭地址采集；`1` 记录 `load`/`store` 首尾地址、步长、跨度与活跃通道数摘要；`2` 在 `level=2` 且指针可证时导出逐通道地址 `.npy` |
+| `output_dir` | `/tmp/flagtree_debugger_manual` | 报告输出目录；设为 `None` 关闭文件导出，但开启 `level=2` 时严禁为 `None` |
+| `record_capacity` | `1024` | 设备侧记录槽位上限；若报告中 `overflow_count > 0` 代表记录被截断，须调大重跑 |
+| `export_mode` | `POST_KERNEL_EXPORT` | 默认核函数结束后统一拷回解码，协议亦支持流式导出 `STREAMING_EXPORT` |
+| `export_on_error` / `export_raw_records` | `False` / `False` | 控制核函数异常时是否仍尝试导出，以及是否写出原始记录解码侧车文件 `_raw_records.txt` |
+| `timeline` | `False` | 设备指令级时间戳开关（依赖特定芯片全局时钟寄存器，天数 BI-V150 路径默认关闭） |
 
-日常排错应始终从默认的 `level=1, addr_level=1` 起步，仅在锁定可疑语句后需要对单个通道核查具体数值或地址时再升至 `level=2`。需要注意，开启 `level=2` 受到三条编译期与运行时硬约束保护，即 `output_dir` 不能为空、目标语句的张量形状与指针模式必须在编译期可确定且后端可合法下降、且设备记录缓冲区不得发生溢出（`overflow_count == 0`）；违反前两条会在编译期直接报错中止，避免生成看似成功实则残缺的误导性报告。
+为了防止开发者拿到看似成功、实则残缺不全的张量转储文件，编译器对 `level=2` 施加了三条硬性安全保护，即 `output_dir` 必须非空、目标张量与指针形状必须在编译期可静态确定且后端能够合法下降、运行期记录槽位严禁发生溢出（`overflow_count == 0`）；违反前两条会在编译期直接报错拦截。
 
-### 步骤 D-3 至 D-4 多级别调试运行、报告文件体系与访存边界
+### 步骤一 多级别采集运行与静态指针可证性对比
 
-理解上述机制后，进入 `flagtree_debugger` 目录，依次在三种采集级别组合下直接用普通 `python3.12` 运行主实验脚本 `exp_debugger_tianshu.py`（无需外部 CLI 包裹，每次仅需 6 至 9 秒）。
+进入 `flagtree_debugger` 目录，通过环境变量依次在默认一级模式（采集数值摘要与地址摘要）、纯数值一级模式（关闭地址摘要使版面最紧凑）以及二级全量转储模式下运行主脚本（由于测试张量规模较小，每次运行仅需 6 至 9 秒）。
 
 ```bash
 cd /root/flagprism-lab/flagtree_debugger
@@ -208,138 +339,182 @@ FLAGTREE_DEBUGGER_RECORD_LEVEL=1 FLAGTREE_DEBUGGER_ADDR_LEVEL=0 python3.12 exp_d
 FLAGTREE_DEBUGGER_RECORD_LEVEL=2 FLAGTREE_DEBUGGER_ADDR_LEVEL=2 python3.12 exp_debugger_tianshu.py
 ```
 
-这组命令通过两个核心参数控制插桩粒度。`RECORD_LEVEL` 控制数值采集深度，取 `1` 时仅按语句汇总元素个数、零值/无穷大/非数值计数以及均值、极值和 L2 范数；取 `2` 时还会把每条语句在每个并行实例上的完整张量数值写成独立的 `.npy` 文件（仅 `vector_add` 一个小核函数就会生成 241 个 `.npy` 文件、占用约 3.5 MB，因此日常排错应默认使用一级，仅在需要精确到单个通道时临时开启二级）。`ADDR_LEVEL` 控制访存地址采集深度，取 `0` 关闭地址统计，取 `1` 输出每个实例的首地址、对齐状态、活跃通道数、地址跨度与连续性模式摘要，取 `2` 则将每个通道的实际访存地址也转储为 `.npy` 数组。
-
-默认运行会在 `/tmp/flagtree_debugger_tianshu/` 下为 `vector_add_kernel`（`run1`）与 `rmsnorm_kernel`（`run2`）按“脚本名_核函数名_时间戳_运行序号”的命名规则产出一套报告文件，包含按 Triton 源码语句组织、适合人工阅读的主报告 `.txt`（日常排错首选）、供脚本批处理的同结构 `.json`、按底层 MLIR `op_id` 组织且附带数据类型与对齐等丰富静态元信息的 `_op_log.txt` / `_op_log.json`（开启 `export_raw_records=True` 时还会生成 `_raw_records.txt`，二级模式下额外生成 `_artifacts/` 目录）。若希望在 Python 程序内直接获取报告路径与元信息，也可调用 `debugger.peek_exported_runs()`（查看不清空）、`debugger.take_exported_runs()`（取出并清空，主脚本采用此方式）或 `debugger.clear_exported_runs()`，返回的每条运行字典中直接包含 `report_path`、`json_report_path`、`op_log_report_path` 以及二级模式下的 `full_dump_artifact_dir` 与 `full_dump_index_path`。执行以下命令对比两份一级主报告的内容。
+查看 `/tmp/flagtree_debugger_tianshu/` 目录并用不折行模式浏览生成的报告文件。
 
 ```bash
-ls -la /tmp/flagtree_debugger_tianshu
-grep -c address_summary /tmp/flagtree_debugger_tianshu/exp_debugger_tianshu_vector_add_kernel_*_run1.txt
-head -90 /tmp/flagtree_debugger_tianshu/exp_debugger_tianshu_rmsnorm_kernel_*_run2.txt
+ls -lh /tmp/flagtree_debugger_tianshu
+less -S /tmp/flagtree_debugger_tianshu/exp_debugger_tianshu_vector_add_kernel_*_run1.txt
+less -S /tmp/flagtree_debugger_tianshu/exp_debugger_tianshu_rmsnorm_kernel_*_run2.txt
 ```
 
-两份报告的对比鲜明地展示了静态指针证明的工程边界。在 `vector_add`（网格规模 `4096 / 256 = 16` 个程序实例）报告中，每条 `tl.load` 与 `tl.store` 都给出了完整的 16 实例统计列表与 `address_summary`，清晰显示 `active_lane_count` 为 `256`、`address_span_bytes` 为 `1024`、`address_stride_bytes` 为 `4`、`address_pattern` 为 `contiguous`（连续合并访存）（由于每行包含 16 个实例条目，阅读时建议关闭编辑器的自动换行）。然而在 `rmsnorm`（4 个实例）报告中，`[result x]` 没有统计摘要，`[result out]` 与存储地址摘要均显示为 `not captured`（未捕获），同时缓冲区溢出计数 `overflow_count` 严格为 `0`。这种现象源于静态分析边界，`rmsnorm` 使用的二维行偏移指针链 `x_ptr + row * n_cols + cols` 超出了当前天数智芯后端能够静态证明连续性的指针模式集合，工具遵循保守设计直接标记为未捕获，拒绝输出未经证明的猜测值。
+在 `vector_add_kernel`（总长 4096，块大小 256，共 16 个并行程序实例）的一级报告中，每条语句下方都整齐列出了全部 16 个实例的数值统计与访存地址摘要，如下所示。
 
-### 步骤 D-5 一级报告逐语句锁定 NaN 起源
+```text
+statement: x = tl.load(x_ptr + offsets, mask=mask, other=0.0)
+  [result x]:
+    summary:
+      element_count: [256 (U64), ...]
+      nan_count    : [0 (U64), ...]
+      zero_count   : [1 (U64), ...]
+      mean         : [127.5 (F32), 383.5 (F32), 639.5 (F32), ...]
+    address_summary(load from):
+      status              : [complete, ...]
+      first_addr          : [0x7dd504200000 (bufferId=1 name=arg0 offset=0 alignment_ok=true), ...]
+      active_lane_count   : [256, ...]
+      address_span_bytes  : [1024, ...]
+      address_stride_bytes: [4, ...]
+      address_pattern     : [contiguous, ...]
+```
 
-接下来运行专门构造了数值缺陷的 `exp_catch_nan.py`，体验如何用一级报告在数秒内把主机端观察到的 `NaN` 定位到核函数内部的具体语句。
+报告清晰地证实了 0 号实例从 16 字节对齐的起始地址连续读取了 256 个单精度浮点数（步长 4 字节、总跨度 1024 字节、均值为 $0$ 至 $255$ 的中点 $127.5$，且包含 1 个零元素 `x[0] = 0`）。
+
+再对照阅读 `rmsnorm_kernel`（4 行输入，共 4 个实例）的报告，则会看到 `[result out]` 与存储端 `address_summary(store to)` 均明确标注为 `not captured`，同时文件头部的 `overflow_count` 严格为 `0`。结合前文第二节的指针分析图（图 3）就能立即明白其中的编译原理。CoreX 后端在 `TTIR` 向 `TTGIR` 下降期间，使用 64 位标量整数算术对形如 `tt.addptr(tt.splat(base), offsets)` 加前缀掩码的一维仿射指针链作静态连续性推导；而 `rmsnorm_kernel` 中的二维行偏移 `x_ptr + row * n_cols + cols` 掺入了运行期行号乘法，超出了当前静态可证模板集合。此时调试器严格恪守“只报告可证明事实、绝不伪造猜测地址”的原则，将其显式标为未捕获。
+
+::: 小贴士
+阅读调试报告与管理二级产物时有两条实用经验。第一，注意区分 `element_count` 与 `active_lane_count`，前者是源码语句中逻辑张量块的总宽度（如 `BLOCK_SIZE = 256`），后者是在边界掩码 `mask` 过滤之后真正发起内存读写的有效通道数，排查尾块越界时主要核对后者。第二，二级全量转储生成的文件数随语句数和网格实例数线性增长，仅 `vector_add` 一个 16 实例小核函数就会在 `_artifacts/` 目录下写出 241 个 `.npy` 文件（约 3.5 MB），因此对大型生产核函数切勿一上来全局开启二级转储，应始终遵循“先用一级锁定单条异常语句，再仅对该语句区间开启二级”的分层工作流。
+:::
+
+### 步骤二 一级摘要逐语句追踪 NaN 传播链
+
+下面通过 `exp_catch_nan.py` 演练调试器最核心的实战场景，即在主机端只看到输出包含 `NaN` 时，如何一次性查清异常在核函数内部的完整演化链条。先精读该脚本中的缺陷核函数与测试输入构造。
+
+```python
+@triton.jit
+def buggy_kernel(x_ptr, d_ptr, out_ptr, n, BLOCK_SIZE: tl.constexpr):
+    offsets = tl.program_id(0) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+    mask = offsets < n
+
+    ftl.debug_collect_start(level=1, addr_level=0)
+    x = tl.load(x_ptr + offsets, mask=mask, other=0.0)
+    d = tl.load(d_ptr + offsets, mask=mask, other=0.0)
+    ratio = x / d
+    root = tl.sqrt(ratio)
+    tl.store(out_ptr + offsets, root, mask=mask)
+    ftl.debug_collect_end()
+```
+
+在 `main()` 函数中，脚本构造了长度 `n = 16` 的等距输入向量 `x = torch.linspace(-4, 4, 16, device="cuda")` 与全 1 分母向量 `d = torch.ones(16, device="cuda")`，随后人为令 `d[3] = 0.0`。直接运行该脚本并查看生成的一级报告。
 
 ```bash
-cd /root/flagprism-lab/flagtree_debugger
 python3.12 exp_catch_nan.py
-grep -n -A12 "statement:" /tmp/flagtree_debugger_nan/exp_catch_nan_buggy_kernel_*_run1.txt
+less /tmp/flagtree_debugger_nan/exp_catch_nan_buggy_kernel_*_run1.txt
 ```
 
-主机端输出显示结果张量前 8 个元素全为 `nan`（`nan = 8, inf = 0`）。此时如果只看主机端输出，开发者无法分辨究竟是输入脏数据、除法溢出还是后续超越函数越界。查看一级报告提取出的各语句摘要，三条关键语句构成的因果链一目了然。
+主机端终端打印显示输出张量的前 8 个元素全变成了 `nan`（`host-side stats: nan = 8, inf = 0`），仅凭主机端结果完全看不出除零产生的无穷大去哪了、也看不出为何一个零分母会导致八个异常值。而打开报告中的语句记录部分，三条核心语句的统计摘要直接把故障演化过程完整摊开。
 
-1. 分母加载语句 `d = tl.load(d_ptr + offsets, mask=mask, other=0.0)` 的统计显示 `zero_count` 为 `1`、`min` 为 `0`、`nan_count` 与 `inf_count` 均为 `0`，说明输入不含 `NaN`，但分母中潜伏了一个零元素。
-2. 除法语句 `ratio = x / d` 的统计显示 `inf_count` 从 `0` 跳变为 `1`、`nan_count` 仍为 `0`、`min` 为 `-4`，说明除零操作在此处产生了一个无穷大值，但尚未产生 `NaN`。
-3. 开方语句 `root = tl.sqrt(ratio)` 的统计显示 `nan_count` 瞬间变为 `8`、`inf_count` 归零，说明全部 8 个 `NaN` 均诞生于这一条开方语句（本步骤默认设置 `addr_level=0`，因此报告中不含地址段落属于预期行为）。查明这两处根因后，回到核函数源码只需同时加上分母零值保护 `d_safe = tl.where(d == 0, 1.0, d)` 与非负截断保护 `tl.sqrt(tl.maximum(ratio, 0.0))`，即可彻底修复该核函数的数值缺陷。
+```text
+statement: d = tl.load(d_ptr + offsets, mask=mask, other=0.0)
+      zero_count   : [1 (U64)]      min: [0 (F32)]
+statement: ratio = x / d
+      inf_count    : [1 (U64)]      nan_count: [0 (U64)]   min: [-4 (F32)]
+statement: root = tl.sqrt(ratio)
+      nan_count    : [8 (U64)]      inf_count: [0 (U64)]
+```
 
-![Debugger 在 buggy_kernel 上捕获的异常演化链与两级定位配合。一级统计先以极低开销查明零分母、单处无穷大与八处 NaN 各自出现的精确语句，二级转储再揭开为何一处除零最终演变为八个通道的 NaN。](fig/nan_chain.svg){width=96%}
+顺着这三行记录，核内的因果链条一目了然。第一步加载分母 `d` 时没有 `NaN` 或 `Inf`，但 `zero_count = 1` 提示潜伏了一个零元素；第二步执行 `ratio = x / d` 时，`inf_count` 跳变为 `1`（零分母触发除零），同时 `min = -4` 暴露出商向量中含有负数；第三步执行 `root = tl.sqrt(ratio)` 时，实数域开方把负有限数与负无穷大一并变成了 `NaN`，使 `nan_count` 跃升至 `8` 且 `inf_count` 归零。整条传播链与下一步的通道级对应关系如下图所示。
 
-### 步骤 D-6 二级转储精确定位出错通道与内存地址
+![buggy_kernel 核内异常演化链与两级定位配合机制。一级摘要仅凭几个整数计数器就把零分母、单处无穷大与八处 NaN 各自诞生的语句精确锁定，二级张量转储则进一步揭示每个通道上的具体数值成因。](fig/nan_chain.svg){width=96%}
 
-一级报告引出了一个耐人寻味的疑问，既然 `ratio = x / d` 只产生了 1 个无穷大，为何紧接着 `tl.sqrt(ratio)` 会一下子冒出 8 个 `NaN`？要彻底看清每个通道（lane）的具体数值，只需将采集级别提升至二级（`level=2, addr_level=2`）。
+查明存在“零分母相除”与“负数实数开方”两处独立隐患后，回到 Triton 核函数源码即可针对性地做完整修复，先用 `d_safe = tl.where(d == 0, 1.0, d)`（或加微小正数保护）消除除零，再用 `tl.sqrt(tl.maximum(ratio, 0.0))` 保证开方输入非负。
 
-由于 `exp_catch_nan.py` 在源码里硬编码了一级参数，执行以下脚本生成一份开启二级数值与地址转储的副本 `exp_catch_nan_lv2.py` 并运行。
+### 步骤三 二级张量转储精确定位异常通道与访存地址
+
+为了进一步在通道粒度验证“究竟是哪 8 个通道变成了 `NaN`，以及那个无穷大落在几号通道”，我们将 `exp_catch_nan.py` 复制一份为 `exp_catch_nan_lv2.py`，开启二级全量数值与逐通道地址转储。
 
 ```bash
-cd /root/flagprism-lab/flagtree_debugger
-python3 - <<'EOF'
-s = open("exp_catch_nan.py").read()
-s = s.replace('OUTPUT_DIR = Path("/tmp/flagtree_debugger_nan")', 'OUTPUT_DIR = Path("/tmp/flagtree_debugger_nan_lv2")')
-s = s.replace("debugger.activate(level=1, addr_level=0)", "debugger.activate(level=2, addr_level=2)")
-s = s.replace("ftl.debug_collect_start(level=1, addr_level=0)", "ftl.debug_collect_start(level=2, addr_level=2)")
-open("exp_catch_nan_lv2.py", "w").write(s)
-EOF
+cp exp_catch_nan.py exp_catch_nan_lv2.py
+```
+
+用编辑器打开 `exp_catch_nan_lv2.py`，将输出目录、主机侧激活级别与核内采集标记三处同步改为二级（`level=2, addr_level=2`），修改后的关键配置如下所示。
+
+```python
+OUTPUT_DIR = Path("/tmp/flagtree_debugger_nan_lv2")
+
+debugger.configure(output_dir=OUTPUT_DIR, record_capacity=2048,
+                   export_raw_records=False)
+debugger.activate(level=2, addr_level=2)
+
+# 同时将 buggy_kernel 内部的采集起点标记同步改为二级
+ftl.debug_collect_start(level=2, addr_level=2)
+```
+
+保存并运行 `exp_catch_nan_lv2.py`，随后查看新生成的 `_artifacts` 目录与索引文件 `tensor_index.json`。
+
+```bash
 python3.12 exp_catch_nan_lv2.py
+ls -lh /tmp/flagtree_debugger_nan_lv2/*_artifacts/
 ```
 
-运行后，目录 `/tmp/flagtree_debugger_nan_lv2/` 下会新增一个以 `_artifacts` 结尾的文件夹，内含 `tensor_index.json` 索引及各语句转储的 `.npy` 文件（结合同目录下的 `_op_log.txt` 可查得 `op3` 对应输入 `x` 的加载、`op7` 对应 `ratio = x / d`、`op8` 对应 `root = tl.sqrt(ratio)`；注意单实例核函数报告字段名为单数 `full_value_file`，多实例核函数则为复数 `full_value_files`）。使用以下 Python 片段直接读取这些 `.npy` 文件（请将目录路径替换为本机实际生成的时间戳目录，或用 `glob` 自动匹配）。
+在二级报告 `.txt` 的每条语句下方，会多出一行指向对应 `.npy` 数组的文件名字段（单实例核函数显示为 `full_value_file`，多实例核函数则显示为列表 `full_value_files`），同目录下的 `_op_log.txt` 与 `_artifacts/tensor_index.json` 也记录了算子编号到 `.npy` 文件的精确映射（此处 `op3` 为输入 `x` 的加载、`op7` 为除法结果 `ratio`、`op8` 为开方结果 `root`）。编写一个简短的分析脚本 `inspect_lanes.py` 读取这三个转储文件。
 
-```bash
-python3 -I - <<'EOF'
-import glob, numpy as np
-art = sorted(glob.glob("/tmp/flagtree_debugger_nan_lv2/*_artifacts"))[-1] + "/"
-root = np.load(glob.glob(art + "op8_inst0_*_value.npy")[0])
-ratio = np.load(glob.glob(art + "op7_inst0_*_value.npy")[0])
-addr = np.load(glob.glob(art + "op3_inst0_*_memory_address.npy")[0])
-print("bad lane indices:", np.where(np.isnan(root))[0].tolist())
-print("bad value count:", int(np.isnan(root).sum()))
-print("ratio:", ratio.tolist())
-print("x load per-lane addresses (first 8):", [hex(int(a)) for a in addr[:8]])
-EOF
+```python
+import glob
+import numpy as np
+
+art_dir = sorted(glob.glob("/tmp/flagtree_debugger_nan_lv2/*_artifacts"))[-1]
+root = np.load(glob.glob(f"{art_dir}/op8_inst0_*_value.npy")[0])
+ratio = np.load(glob.glob(f"{art_dir}/op7_inst0_*_value.npy")[0])
+addr = np.load(glob.glob(f"{art_dir}/op3_inst0_*_memory_address.npy")[0])
+
+print("异常通道下标:", np.where(np.isnan(root))[0].tolist())
+print("前 8 个通道的 ratio 值:", np.round(ratio[:8], 4).tolist())
+print("前 8 个通道读取 x 的地址:", [hex(int(a)) for a in addr[:8]])
 ```
 
-实测输出立刻解开了前面的疑问。出错通道下标精确为 `[0, 1, 2, 3, 4, 5, 6, 7]` 共 8 个通道；打印出的 `ratio` 数组前 8 项依次为 `[-4.0, -3.4667, -2.9333, -inf, -1.8667, -1.3333, -0.8000, -0.2667]`。原来分子 `x` 取自区间 `[-4, 4]` 上的 16 个等距点，其前半段（通道 0 至 7）本身就是负数，其中第 3 号通道恰好遇到 `d[3] = 0` 变成 `-inf`，其余 7 个通道则是负有限数；当这 8 个值送入实数域开方函数 `tl.sqrt` 时，7 个负有限数与 1 个 `-inf` 全部变为 `NaN`。同时打印出的前 8 个通道十六进制访存地址呈严格的 4 字节步长递增（如 `0x...000`、`0x...004`、`0x...008`），直观印证了单精度张量的连续通道映射。
+运行 `python3.12 inspect_lanes.py`，终端立即输出每个通道的精确真相。
 
-### 步骤 D-7 至 D-9 报告自动汇总可视化与工具能力边界
+```text
+异常通道下标: [0, 1, 2, 3, 4, 5, 6, 7]
+前 8 个通道的 ratio 值: [-4.0, -3.4667, -2.9333, -inf, -1.8667, -1.3333, -0.8, -0.2667]
+前 8 个通道读取 x 的地址: ['0x7df2c4200000', '0x7df2c4200004', '0x7df2c4200008', ...]
+```
 
-最后体验辅助汇总脚本 `flagprism_report_summary.py` 与调试器能力边界对比图生成脚本。
+可以看到，输入 `linspace(-4, 4, 16)` 的前 8 个通道（下标 `0` 至 `7`）取值均为负数，其中第 `3` 号通道恰好撞上 `d[3] = 0.0` 变为 `-inf`，其余 7 个通道保持负有限数，进入 `tl.sqrt` 后这 8 个通道一并产生 `NaN`；而逐通道源地址以严格的 `0x4`（4 字节）步长连续递增，证明访存寻址本身完全正常。至此，数值异常与访存异常的可能性在一次核查中被彻底厘清。
+
+### 步骤四 报告自动汇总可视化与工具能力边界
+
+当核函数包含数十条语句或需要跨多次实验快速比对数值演化趋势时，可以使用配套脚本 `flagprism_report_summary.py` 解析结构化 `.json` 报告，自动打印整张语句统计总表并生成双面板趋势图（上半幅为各语句 `nan` / `inf` / `zero` 计数柱状图，下半幅为 `min` / `max` / `mean` / `l2_norm` 随语句推进的折线图），再运行 `make_gap_charts_debugger.py` 生成调试器四张能力评估图。
 
 ```bash
-cd /root/flagprism-lab/flagtree_debugger
-RPT=$(ls /tmp/flagtree_debugger_nan/exp_catch_nan_buggy_kernel_*_run1.json | tail -1)
-python3 flagprism_report_summary.py "$RPT" --plot
+python3 flagprism_report_summary.py \
+  /tmp/flagtree_debugger_nan/exp_catch_nan_buggy_kernel_*_run1.json --plot
 python3 make_gap_charts_debugger.py
 ```
 
-使用 `flagprism_report_summary.py` 时有两处实用经验。第一，如果不传路径参数，脚本默认扫描所有 `/tmp/flagtree_debugger_*` 目录并挑出时间最新的一份报告；刚刚跑完步骤 D-6 后，最新报告会变成二级目录里的文件，因此务必像上面一样显式传入目标 `.json` 路径（若遇到不同版本字段层级变动导致表格为空，可附加 `--dump` 参数查看脚本实际解析到的 JSON 结构）。第二，汇总表里的语句列打印的是 JSON 内部字段路径（如 `#8 records_by_op[2].values[0].runtime` 与 `#14 records_by_op[3].values[0].runtime`），并未直接回填 Triton 源代码行文本，需按序号对照同名的 `.txt` 报告阅读。
+汇总脚本会在终端底部自动标出结论行 `First statement showing inf: #8` 与 `First statement showing nan: #14`，并将趋势图保存至报告同目录下的 `*_summary.png`。
 
-步骤 D-8 与 D-9 的分析与四张图表（`gap_1_radar.png` 能力雷达图、`gap_2_nan_chain.png` 异常传播柱状图、`gap_3_levels.png` 一二级开销与粒度对比图、`gap_4_availability.png` 能力热力表）完整刻画了调试器在当前天数智芯 CoreX 路径上的六项工程边界。除前文已实测验证的“地址摘要与二级逐通道地址仅覆盖编译期可证连续指针链（源自 CoreX `TTIR` 到 `TTGIR` 转换限制）”以及“除零、负数开方与长链累积漂移仍需人工结合摘要判读（当前自动精度诊断仅覆盖 `fp16`/`bf16`/`fp32` 直接截断扩展转换 `precision_conversion`）”之外，还包括设备指令时间线 `timeline=True` 暂未启用、隐藏控制指针 ABI 尚不穿透签名无法安全改写的任意辅助子函数调用图，以及报告暂不直接输出线程束编号（`warp id`）与异常通道自动聚类结论。核心可用能力与边界对照如下图所示。
+::: 小贴士
+使用 `flagprism_report_summary.py` 时建议始终像上面一样显式传入目标 `.json` 文件路径。若不传路径参数，脚本默认在所有 `/tmp/flagtree_debugger_*` 目录中挑选修改时间最新的一份报告，做完步骤三之后默认选中的会变成二级转储报告而非步骤二的一级报告。此外，汇总表中的语句列直接展示 JSON 内部记录路径（如 `records_by_op[2].values[0].runtime`），阅读时按行序号对照同名 `.txt` 主报告即可对应回 Triton 源代码行；若遇不同版本字段结构变化导致解析表为空，可附加 `--dump` 参数检视原始 JSON 树结构。
+:::
 
-![FlagPrism 在天数智芯 BI-V150 路径上的可用能力与工程边界汇总。左侧为已完整跑通并可直接用于生产排错的特性，右侧为受硬件计数器或静态指针证明限制而需特别留意的边界。](fig/boundaries.svg){width=94%}
+综合性能剖析与核内调试两部分的理论和实测，FlagPrism 在当前天数智芯 BI-V150 路径上的观测能力版图与工程边界汇总如下图所示。
 
-## 常见问题与实测对照附录
+![FlagPrism 在当前天数智芯 BI-V150 路径上的能力版图与工程边界。左侧为已成熟稳定、可直接支撑日常算子调优与排错的观测能力，右侧为受硬件私有计数器或静态指针分析范围约束的工程边界。](fig/boundaries.svg){width=94%}
 
-### 实验实测核心数据速查表
+## 综合复盘与核心思考问答
 
-下表汇总了天数智芯 BI-V150 实验容器上的关键实测指标，供读者核对本人运行结果是否落在正常区间。
+### 实验核心实测指标与理论公式对照
 
-| 测量项目 | 上游参考值 | BI-V150 真机实测值 | 核对结论 |
+完成全部实操后，可对照下表复核本机测量结果与前文代码精读阶段的理论推导是否完全吻合。
+
+| 观测维度与具体项目 | 理论推导或预期行为 | BI-V150 实测参考值 | 核心机理解读 |
 | --- | --- | --- | --- |
-| `rmsnorm_kernel` 重放累加发射耗时（20 轮 ixKN） | 约 153 ms | 151.92 ms（`1.519e8 ns`） | 吻合（偏差小于 1%） |
-| `vector_add_kernel` 重放累加发射耗时（20 轮 ixKN） | 约 124 ms | 123.51 ms（`1.235e8 ns`） | 吻合（偏差小于 1%） |
-| 无 ixKN 直跑单次发射耗时（`rmsnorm` / `vector_add`） | 未单列 | 0.321 ms / 0.382 ms | 反映真实单次主机发射开销 |
-| `rmsnorm_host` 外层区段 `cpu_time` | 约 45 s | 47.05 s（ixKN）/ 45.30 s（直跑） | 实为外层区段挂钟耗时 |
-| 单次理论访存字节 `bytes`（`vector_add` / `rmsnorm`） | 12,582,912 / 25,165,824 | 12,582,912 / 25,165,824 | 字节级完全一致 |
-| 查看器 `--list` 可见指标数量 | 摘录约 9 项 | 19 项包含性指标与 1 项排他性指标 | 以 `--list` 实际输出为准 |
-| Debugger D-5 三步异常计数（`zero` / `inf` / `nan`） | 1 / 1 / 8 | 1 / 1 / 8 | 完全一致 |
-| Debugger D-6 异常通道下标列表 | 0 至 7（共 8 个） | `[0, 1, 2, 3, 4, 5, 6, 7]` | 完全一致 |
-| 一级访存地址摘要（`vector_add` / `rmsnorm` 存储端） | 连续完整 / 提及边界 | `contiguous`（步长 4 B，跨度 1024 B）/ `not captured` | 体现静态指针证明边界 |
+| `vector_add` 单次理论流量 `bytes` | $2^{20} \times 4 \times 3 = 12\text{ MiB}$ | `12,582,912` 字节 | 两读一写共 3 个单精度张量，完全吻合 |
+| `elementwise` 作用域总流量 `bytes` | $20 \times 12\text{ MiB} + 1 \times 12\text{ MiB}$ | `264,241,152` 字节 | 20 次核函数钩子注入与 1 次外层 `scope` 注入精确累加 |
+| `rmsnorm` 单次理论流量 `bytes` | $2048 \times 1024 \times 4 \times 3 = 24\text{ MiB}$ | `25,165,824` 字节 | 整行驻留片上完成归约，消除片外中间读写 |
+| `rmsnorm` 核内 `11:tt.load` 读取量 | $2048 \times 1024 \times 4 = 8\text{ MiB}$ | `8,388,608` 字节 | 中间表示层指令级访存字节分解精确生效 |
+| 单次直跑主机发射耗时（无重放） | 微秒至亚毫秒级主机发射开销 | `0.321 ms` / `0.382 ms` | 反映无重放干扰的真实主机侧同步发射时长 |
+| 20 轮 `ixKN` 重放累加发射耗时 | 多轮重放累加，归约核高于逐元素核 | `151.92 ms` / `123.51 ms` | 多轮硬件重放之和，仅作核间相对开销对比 |
+| `vector_add` 一级访存地址摘要 | 一维仿射连续指针，步长 4 字节 | `contiguous`（步长 4 B，跨度 1024 B） | 编译期标量整数算术静态证明连续合并访存 |
+| `rmsnorm` 存储端一级访存地址摘要 | 二维运行期行乘法偏移 | `not captured`（`overflow_count = 0`） | 超出当前一维静态可证模板，工具保守留空不猜测 |
+| `buggy_kernel` 异常演化计数链 | 分母含零 $\to$ 除零无穷 $\to$ 负数开方 | `zero=1` $\to$ `inf=1` $\to$ `nan=8` | 一级摘要逐语句还原异常产生与扩散位置 |
+| `buggy_kernel` 二级异常通道下标 | 前半段负数（0 至 7）含通道 3 除零 | `[0, 1, 2, 3, 4, 5, 6, 7]` | 二级 `.npy` 转储将故障精确锁定至具体通道与地址 |
 
-### 课堂常见十三问解答
+### 核心原理与排错思考问答
 
-1. **什么是核函数（kernel）**。核函数是在加速卡上并行执行的小型计算程序，神经网络一次前向传播往往会启动数百个核函数；本实验中的 `vector_add` 与 `rmsnorm` 就是用 Triton 语言手写的两个核函数。
-2. **为什么性能查看器表格里总有一半是 `nan`**。因为同一个 `.hatchet` 文件合并了两棵互不挂载对方指标的子树，脚本手写的语义标签（`elementwise`、`normalization`）只携带脚本注入的 `bytes`、`flops32` 与 `cpu_time`，而底层按核函数名构建的子树只携带发射耗时与指令访存字节，查询任一侧指标都会使另一侧留空。
-3. **为什么运行 `-m time/ns` 会直接报错**。当前国产卡路径没有名为 `time` 的通用指标，查询前必须先执行 `--list` 查看该文件实际包含的指标名。
-4. **为什么单次核函数发射只需 0.38 毫秒，ixKN 报告却显示 123.5 毫秒**。`ixKN` 为了搜集性能事件会将每个核函数重放数十次，报告数字是全部重放轮次的累加耗时，切勿将其当作单次核函数执行耗时。
-5. **为什么运行总长约 80 秒的脚本会报告 47 秒的 `cpu_time`**。该字段记录的是被包裹重放代码区段的整体挂钟时间，包含了设备重放等待时间。
-6. **为什么看不到显存带宽利用率、流多处理器占用率或算术指令条数**。这类细粒度硬件计数器依赖特定芯片厂商的私有性能监控单元，当前 BI-V150 路径暂未导出这些计数器，可稳定获取的是主机发射耗时、指令级读写字节数与脚本注入指标。
-7. **为什么 Profiler 必须用命令行包裹启动，而 Debugger 直接用 Python 就能跑**。`ixKN` 属于外部进程级探针，必须在目标进程启动瞬间完成挂载；Debugger 则在 Triton 编译核函数时直接把采集指令织入核函数二进制码中，普通 Python 进程启动即可生效。
-8. **重放日志里的 `HOST MEMORY` 警告意味着什么**。当程序涉及主机侧锁页内存时，核函数重放模式无法可靠读取加速卡内部的硬件计时器，这也解释了为何最终文件中只保留了主机侧发射耗时。
-9. **`.hatchet` 文件是什么格式**。它是基于 JSON 的调用树加指标字典格式，由 `llnl-hatchet` 库解析，`flagtree-profiler-viewer` 则是其命令行展示前端。
-10. **调试器的一级（Level 1）与二级（Level 2）该如何配合选择**。一级仅保存每条语句的聚合统计量，开销极低，负责把问题锁定到“哪一条语句”；二级把每个通道的全部数值与地址落盘为海量 `.npy` 文件，仅在一级锁定可疑语句后开启，用于进一步查明“哪几个通道”。
-11. **`element_count` 与 `active_lane_count` 有何区别**。`element_count` 是语句中逻辑张量块的宽度（例如 256），而 `active_lane_count` 是在掩码（`mask`）生效后真正访问了内存的活跃通道数。
-12. **为什么 `vector_add` 有完整地址摘要，而 `rmsnorm` 显示 `not captured`**。天数智芯后端仅对编译期能够静态证明连续性的简单指针表达式生成地址摘要，`rmsnorm` 的二维行偏移表达式 `x_ptr + row * n_cols + cols` 超出当前可证模式，工具选择如实留空而不做不可靠猜测。
-13. **Debugger 会自动给出“此处发生除零错误”的文字诊断吗**。不会，当前版本负责忠实提供逐语句的 `zero_count`、`inf_count` 与 `nan_count` 演化证据，由开发者顺着因果链判读具体数学根因。
-
-### 上游指南与真机实测关键差异核对表
-
-为避免读者或助教对照上游仓库原始英文/中文 README 操作时因细节出入产生困惑，下表归纳了真机实测核实的重点差异及应对方式。
-
-| 阶段步骤 | 上游原始说明 | BI-V150 真机实测表现 | 推荐实操处理方式 |
-| --- | --- | --- | --- |
-| 环境与代码 | 默认实验机已放好实验目录 | 初始 `/root` 为空，无预置课程脚本 | 自行从 `flagos-ai/OpenCourse` 拷入 `/root/flagprism-lab/` |
-| P-1 卸载 | 反复执行 `pip uninstall triton` 直至清空 | 基础镜像未预装任何社区版 `triton` | 执行一次即可，看到跳过提示属正常现象 |
-| P-2 查看器 | 用 `flagtree-profiler-viewer` 查看基础用法产物 | 抛出 `IndexError`，因直跑生成的 `.hatchet` 为空树 | P-2 仅看终端输出理解接口，不调用查看器 |
-| P-2 包裹重跑 | 提示可用 `flagtree-profiler --ixkn` 包裹基础脚本 | 报多会话冲突错误，删减会话或 `finalize` 仍不兼容 | 记录为当前 CLI 与内嵌会话接口互斥限制，直接进 P-3 |
-| P-3 退出码 | 未提及进程退出状态码 | `flagtree-profiler --ixkn` 成功跑完仍返回退出码 `245` | 严禁以 `$?` 判成败，以 `.hatchet` 落盘为准 |
-| P-3 导出后缀 | `--ixkn-export-profile prof_tianshu.ixkn` 存为同名文件 | 实际落盘文件名为 `prof_tianshu.ixkn.ixkn-rep` | 按 `.ixkn-rep` 后缀查找底层重放文件 |
-| P-4 依赖安装 | 安装 `llnl-hatchet` 即可查看 | 自动将 `pandas` 由 3.0.5 降至 2.3.3 并报 `torchdebug` 警告 | 警告不影响本实验任何步骤，告知学生无需回滚 |
-| P-5 / P-6 双树 | 称改用普通 Python 直跑可让耗时挂到语义标签上 | 直跑与 ixKN 一样保持两棵子树分离，耗时从不落入语义标签 | 向学生讲明双子树分离机制，用直跑文件读单次发射耗时 |
-| P-6 指令分解 | 称可查看核内每条指令的分解表现 | 子指令节点仅包含读写字节数与次数，耗时列恒为 `nan` | 明确表述为“指令级访存字节分解” |
-| P-7 / D-9 图表 | 运行绘图脚本展示实验对比图 | 脚本使用硬编码历史数值且自动回退为英文标签 | 说明图表展示的是工具能力边界参考值而非实时读取本次文件 |
-| D-4 / D-6 字段名 | 示例统一写作单数 `full_value_file` | 单实例核函数为单数，多实例核函数为复数 `full_value_files` | 检索报告时统一匹配前缀 `full_value` 或直接查 `tensor_index.json` |
-| D-7 汇总脚本 | 不传参默认读取主实验最新报告且直接显示源码语句 | 默认取所有调试目录中最新文件（D-6 后会误取二级报告），且列名为 JSON 路径 | 始终显式传入目标 `.json` 文件路径，并对照 `.txt` 报告映射源码行 |
+1. **为什么 FlagPrism 要把编译期源码映射表留在主机侧，而不直接让核函数把源码行字符串写进显存缓冲区**。加速卡显存带宽与片上寄存器资源极为宝贵，且单条源码语句经 MLIR 下降后可能分裂或重排为多条底层指令；在编译期为语句分配紧凑整数编号并把文本元信息留在主机，设备端只需写入几个字节的编号与统计值，既将插桩对原核函数的扰动降至最低，又能在事后解码时准确还原经过编译优化的源码对应关系。
+2. **为什么 Profiler 在天数智芯平台上需要用 `flagtree-profiler --ixkn` 从外部包裹启动，而 Debugger 直接运行 `python3.12` 即可**。天数底层的 `ixKN` 属于外部进程级硬件重放探针，必须在目标进程创建之初完成挂载才能拦截并重放设备核函数；而 Debugger 的记录指令在 FlagTree 即时编译核函数时已直接织入设备二进制码，并通过进程内隐藏参数传递显存缓冲区，无需外部进程介入。
+3. **为什么 `.hatchet` 性能树里总有一半单元格显示为 `nan`**。因为报告同时承载了两条独立观测路径的结果，Python 侧 `profiler.scope` 与 `launch_metadata` 构建的语义标签树携带理论 `bytes`、`flops32` 与外层 `cpu_time`，而底层按核函数符号名构建的采集树携带 `host_launch_duration_ns` 与指令级读写字节，两棵子树并存于 `ROOT` 之下且不跨树混填指标。
+4. **为什么不能把 `ixKN` 报告中的 `151.92 ms` 当作 `rmsnorm` 单次执行的真实延迟，外层 `47 s` 的 `cpu_time` 又代表什么**。为了搜集多组硬件事件，`ixKN` 会把拦截到的核函数重放数十次，报告中的百毫秒数字是全部重放轮次的累加发射时间，而 `47 s` 则是外层 `cpu_timed_scope` 在等待整段重放完成期间走过的挂钟总时间；测量单次真实耗时应查看无重放的直跑基准或使用专门的设备事件计时基准测试。
+5. **在日常核函数调试中，应当如何配合使用 Debugger 的一级（Level 1）与二级（Level 2）模式**。应始终遵循由粗到细的两步法，先用开销极小的一级模式加上窄区间 `ftl.debug_collect_start/end` 检查每条语句的 `nan`/`inf`/`zero` 计数、极值与地址连续性摘要，把故障锁定到单条语句；仅在需要查明具体哪几个并行通道出错或核对单通道源地址时，再对该局部区间开启二级 `.npy` 转储并用 NumPy 检索，避免对大核函数盲目开启二级产生海量小文件。
+6. **当报告中某条访存语句显示 `not captured` 时，应当如何区分“记录槽位溢出截断”与“静态指针可证性边界”**。首先检查报告头部的 `overflow_count` 字段；若 `overflow_count > 0`，说明设备侧记录缓冲区槽位不足导致数据被截断，调大 `debugger.configure(record_capacity=...)` 重跑即可；若 `overflow_count == 0`（如本实验的 `rmsnorm_kernel`），则说明该语句采用了含运行期乘法的二维或间接指针链，超出了当前后端编译期静态连续性证明范围，属于正常的保守留空。
