@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 MAX_BYTES=${MAX_BYTES:-300000}
 ./scripts/fetch_fonts.sh >/dev/null
+source ./scripts/version_env.sh
 
 compile() {  # compile <markdown>；封面与目录页的信息来自 assemble_slides.py 生成的 -meta.typ
   local src=$1 base="${1%.md}" name
@@ -30,7 +31,7 @@ PY
 #show: deck.with(meta: meta)
 #include "$name-body.typ"
 TYP
-  typst compile --root . --font-path .fonts "$base.typ" "$base.pdf"
+  typst compile --root . --font-path .fonts "${TYPST_META_ARGS[@]}" "$base.typ" "$base.pdf"
   echo "$base.pdf: $(du -h "$base.pdf" | cut -f1)"
 }
 

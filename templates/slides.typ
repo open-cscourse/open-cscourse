@@ -9,15 +9,28 @@
 #import themes.metropolis: *
 #import "style.typ": *
 
-// 封面：白底居中两行字，第一行是书名，第二行是章节，只写清楚这份幻灯片在全书中的位置
-// 这份幻灯片在全书中的位置：一节的幻灯片写到节，简明版一章的幻灯片写到章
-#let place-of(meta) = if meta.section == none [第 #meta.chapter.at(0) 章　#meta.chapter.at(1)] else [第 #meta.section.at(0) 节　#meta.section.at(1)]
+// 封面：白底居中，第一行是书名，第二行是章节或实验标题，下方附仓库、版本与构建时间。
+// 这份幻灯片在全书中的位置：一节的幻灯片写到节，简明版一章的幻灯片写到章，实验写实验名。
+#let place-of(meta) = if meta.at("lab", default: none) != none [实验　#meta.lab] else if meta.section == none [第 #meta.chapter.at(0) 章　#meta.chapter.at(1)] else [第 #meta.section.at(0) 节　#meta.section.at(1)]
 #let cover(meta) = empty-slide(config: config-page(fill: white))[
+  #let repo = sys.inputs.at("repo", default: "github.com/open-cscourse/open-cscourse")
+  #let ver = sys.inputs.at("version", default: none)
+  #let dt = sys.inputs.at("date", default: none)
   #set align(center + horizon)
   #set text(fill: ink)
   #text(size: 1.3em)[OPEN CSCOURSE　#meta.part]
   #v(0.6em)
-  #text(size: 1.3em, weight: "bold")[第 #meta.chapter.at(0) 章　#meta.chapter.at(1)#if meta.section != none [　第 #meta.section.at(0) 节　#meta.section.at(1)]]
+  #if meta.at("lab", default: none) != none {
+    text(size: 1.35em, weight: "bold", fill: accent)[#meta.lab]
+    v(0.45em)
+    text(size: 0.95em, fill: ink.lighten(20%))[#meta.at("loc", default: "")]
+  } else {
+    text(size: 1.3em, weight: "bold")[第 #meta.chapter.at(0) 章　#meta.chapter.at(1)#if meta.section != none [　第 #meta.section.at(0) 节　#meta.section.at(1)]]
+  }
+  #v(1.8em)
+  #line(length: 6cm, stroke: 0.8pt + accent.lighten(45%))
+  #v(0.45em)
+  #text(size: 0.68em, fill: ink.lighten(35%))[#repo#if ver != none [　版本 #ver]#if dt != none [　#dt]]
 ]
 
 // 每个小节开头的目录页：列出本节全部小节，当前小节用主题色并展开大纲，带页码和链接。
@@ -49,7 +62,8 @@
       let k = meta.present.position(p => p == n)
       let loc = if k == none or k >= heads.len() { none } else { heads.at(k).location() }
       let cur = k != none and k == idx
-      rows.push(entry([#pre.#n　#name], loc, if cur { accent } else { ink },
+      let label = if meta.at("lab", default: none) != none [#name] else [#pre.#n　#name]
+      rows.push(entry(label, loc, if cur { accent } else { ink },
         0.8em, if cur { "bold" } else { "regular" }))
       if cur and items.len() > 0 {
         // 大纲条目多于 8 条时分两栏排

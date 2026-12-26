@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ./scripts/fetch_fonts.sh >/dev/null
+source ./scripts/version_env.sh
 python3 scripts/assemble_book.py
 ./scripts/md2typ.sh build/book.md build/book-body.typ
 sed -i '1i #import "/templates/style.typ": *' build/book-body.typ
@@ -11,5 +12,5 @@ cat > build/book.typ <<'TYP'
 #show: book
 #include "book-body.typ"
 TYP
-typst compile --root . --font-path .fonts build/book.typ build/book.pdf
+typst compile --root . --font-path .fonts "${TYPST_META_ARGS[@]}" build/book.typ build/book.pdf
 echo "build/book.pdf: $(du -h build/book.pdf | cut -f1)"

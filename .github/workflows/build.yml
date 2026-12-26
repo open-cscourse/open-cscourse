@@ -1,12 +1,19 @@
 name: build
 
-# 产物：一个全书 PDF，加上每个有幻灯片的节一份幻灯片 PDF（typst + touying，版式见 templates/）。
-# 每个 job 只做一件事并上传自己的中间产物，最后 bundle 把它们合成一个可下载的包。
+# 产物：平行目录结构的开源发布包，顶层含 book.pdf、book-brief.pdf、slides/、slides-brief/ 与 labs/。
+# 封面统一印有仓库地址、构建时间以及短哈希（tag 触发或手动指定 version 时显示正式版本号）。
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "可选正式版本号（如 v0.1.0，不推送 tag 即可生成正式版本号封面；留空则显示短哈希）"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -19,36 +26,61 @@ env:
 
 jobs:
   prepare:
-    name: 列出有幻灯片的节
+    name: 解析版本与构建矩阵
     runs-on: ubuntu-latest
     outputs:
       sections: ${{ steps.list.outputs.sections }}
       any: ${{ steps.list.outputs.any }}
       chapters: ${{ steps.list.outputs.chapters }}
       anybrief: ${{ steps.list.outputs.anybrief }}
+      labs: ${{ steps.list.outputs.labs }}
+      anylabs: ${{ steps.list.outputs.anylabs }}
+      version: ${{ steps.list.outputs.version }}
+      build_date: ${{ steps.list.outputs.build_date }}
     steps:
       - uses: actions/checkout@v4
       - id: list
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            ver="$INPUT_VERSION"
+          elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            ver="${GITHUB_REF_NAME}"
+          else
+            ver=$(git rev-parse --short HEAD)
+          fi
+          dt=$(date -u '+%Y-%m-%d %H:%M UTC')
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "build_date=$dt" >> "$GITHUB_OUTPUT"
+          echo "version=$ver  build_date=$dt"
+
           s=$(python3 scripts/list_sections.py)
           echo "sections=$s" >> "$GITHUB_OUTPUT"
           if [ "$s" = "[]" ]; then echo "any=no" >> "$GITHUB_OUTPUT"; else echo "any=yes" >> "$GITHUB_OUTPUT"; fi
           echo "$s"
+
           c=$(python3 scripts/assemble_brief.py chapters)
           echo "chapters=$c" >> "$GITHUB_OUTPUT"
           if [ "$c" = "[]" ]; then echo "anybrief=no" >> "$GITHUB_OUTPUT"; else echo "anybrief=yes" >> "$GITHUB_OUTPUT"; fi
           echo "$c"
 
+          l=$(python3 scripts/assemble_labs.py list)
+          echo "labs=$l" >> "$GITHUB_OUTPUT"
+          if [ "$l" = "[]" ]; then echo "anylabs=no" >> "$GITHUB_OUTPUT"; else echo "anylabs=yes" >> "$GITHUB_OUTPUT"; fi
+          echo "$l"
+
   book:
     name: 全书 PDF
+    needs: prepare
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
     steps:
       - uses: actions/checkout@v4
       - name: 安装 pandoc、中文字体与 typst
         run: |
-          # 中文字体：先装系统包，装不上时由 fetch_fonts.sh 下载到 .fonts/。
-          # apt-get update 偶尔会部分失败却仍然返回 0，随后 install 报 Unable to locate package，
-          # 所以把 update 和 install 放在同一个重试循环里。
           for i in 1 2 3; do
             sudo apt-get update -qq || true
             sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk && break
@@ -79,6 +111,9 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.any == 'yes'
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
     strategy:
       fail-fast: false
       matrix:
@@ -87,9 +122,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: 安装 pandoc、中文字体与 typst
         run: |
-          # 中文字体：先装系统包，装不上时由 fetch_fonts.sh 下载到 .fonts/。
-          # apt-get update 偶尔会部分失败却仍然返回 0，随后 install 报 Unable to locate package，
-          # 所以把 update 和 install 放在同一个重试循环里。
           for i in 1 2 3; do
             sudo apt-get update -qq || true
             sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk && break
@@ -117,14 +149,15 @@ jobs:
 
   brief-book:
     name: 简明版全书 PDF
+    needs: prepare
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
     steps:
       - uses: actions/checkout@v4
       - name: 安装 pandoc、中文字体与 typst
         run: |
-          # 中文字体：先装系统包，装不上时由 fetch_fonts.sh 下载到 .fonts/。
-          # apt-get update 偶尔会部分失败却仍然返回 0，随后 install 报 Unable to locate package，
-          # 所以把 update 和 install 放在同一个重试循环里。
           for i in 1 2 3; do
             sudo apt-get update -qq || true
             sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk && break
@@ -147,7 +180,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: brief-book
-          path: build/brief.pdf
+          path: build/book-brief.pdf
           if-no-files-found: error
 
   brief-slides:
@@ -155,6 +188,9 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.anybrief == 'yes'
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
     strategy:
       fail-fast: false
       matrix:
@@ -163,9 +199,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: 安装 pandoc、中文字体与 typst
         run: |
-          # 中文字体：先装系统包，装不上时由 fetch_fonts.sh 下载到 .fonts/。
-          # apt-get update 偶尔会部分失败却仍然返回 0，随后 install 报 Unable to locate package，
-          # 所以把 update 和 install 放在同一个重试循环里。
           for i in 1 2 3; do
             sudo apt-get update -qq || true
             sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk && break
@@ -188,12 +221,56 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: brief-slides-${{ matrix.ch.id }}
-          path: build/brief-slides/*.pdf
+          path: build/slides-brief/*.pdf
+          if-no-files-found: error
+
+  labs:
+    name: 实验 ${{ matrix.lab.slug }}
+    needs: prepare
+    if: needs.prepare.outputs.anylabs == 'yes'
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lab: ${{ fromJSON(needs.prepare.outputs.labs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 pandoc、中文字体与 typst
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -qq || true
+            sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk && break
+            sleep 15
+          done
+          ./scripts/fetch_fonts.sh
+          n=$(fc-list : family 2>/dev/null | grep -ci "noto sans cjk" || true)
+          if [ "${n:-0}" -eq 0 ] && [ ! -f .fonts/NotoSansCJKsc-Regular.otf ]; then
+            echo "中文字体既没装上也没下载到"; exit 1
+          fi
+          curl -sSLo /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-1-amd64.deb"
+          sudo dpkg -i /tmp/pandoc.deb
+          pandoc --version | head -1
+          curl -sSLo /tmp/typst.tar.xz "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-x86_64-unknown-linux-musl.tar.xz"
+          tar -xf /tmp/typst.tar.xz -C /tmp
+          sudo install /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
+          typst --version
+      - name: 编译实验文档与幻灯片
+        run: |
+          ./scripts/build_labs.sh "${{ matrix.lab.slug }}"
+          touch build/labs/.root
+      - uses: actions/upload-artifact@v4
+        with:
+          name: labs-${{ matrix.lab.idx }}
+          path: build/labs
+          include-hidden-files: true
           if-no-files-found: error
 
   bundle:
     name: 打包
-    needs: [book, slides, brief-book, brief-slides]
+    needs: [book, slides, brief-book, brief-slides, labs]
     if: always() && needs.book.result == 'success'
     runs-on: ubuntu-latest
     steps:
@@ -210,15 +287,23 @@ jobs:
         continue-on-error: true
         with:
           name: brief-book
-          path: out/简明版
+          path: out
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           pattern: brief-slides-*
           merge-multiple: true
-          path: out/简明版/slides
-      - name: 清单
-        run: find out -type f -printf '%s\t%p\n' | sort -k2
+          path: out/slides-brief
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: labs-*
+          merge-multiple: true
+          path: out/labs
+      - name: 清理标记并打印清单
+        run: |
+          rm -f out/labs/.root
+          find out -type f -printf '%s\t%p\n' | sort -k2
       - uses: actions/upload-artifact@v4
         with:
           name: open-cscourse

@@ -17,7 +17,7 @@
 #let sub-title(body) = renumber(body, "小节")
 #let hcount = counter("oc-heading")
 
-#let book(title: "OPEN CSCOURSE", subtitle: "计算机系统导论与智能计算系统", body) = {
+#let book(title: "OPEN CSCOURSE", subtitle: "计算机系统导论与智能计算系统", title-size: 44pt, body) = {
   set document(title: title)
   set page(paper: "a4", margin: (inside: 2.4cm, outside: 2cm, top: 2.4cm, bottom: 2.2cm))
   set text(font: serif, size: 10.5pt, lang: "zh", region: "cn", fill: ink)
@@ -114,15 +114,22 @@
   })
 
   // 封面
+  let repo = sys.inputs.at("repo", default: "github.com/open-cscourse/open-cscourse")
+  let ver = sys.inputs.at("version", default: none)
+  let dt = sys.inputs.at("date", default: none)
   page(margin: 0pt, header: none, rect(width: 100%, height: 100%, fill: accent, inset: 2.5cm, {
     set par(first-line-indent: 0pt)
     v(5cm)
-    text(size: 44pt, weight: "bold", fill: white, font: sans, title)
+    text(size: title-size, weight: "bold", fill: white, font: sans, title)
     v(0.6em)
     text(size: 18pt, fill: white.transparentize(15%), font: sans, subtitle)
     v(1fr)
     line(length: 6cm, stroke: 2pt + white)
-    text(size: 11pt, fill: white, font: sans)[开源知识库　github.com/open-cscourse/open-cscourse]
+    text(size: 11pt, fill: white, font: sans)[开源知识库　#repo]
+    if ver != none or dt != none {
+      v(0.35em)
+      text(size: 9.5pt, fill: white.transparentize(20%), font: sans)[#if ver != none [版本 #ver]#if ver != none and dt != none [　]#if dt != none [#dt]]
+    }
   }))
   {
     show outline.entry.where(level: 1): it => { v(0.8em); strong(it) }

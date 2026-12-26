@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """简明版：每节目录下的 简明/content.md 与 简明/slides.md。
 Usage: assemble_brief.py book            -> build/brief.md（全书，篇 #、章 ##、节 ###、节内各部分 ####）
-       assemble_brief.py slides <章号>   -> build/brief-slides/<章号>-<章名>.md 与 -meta.typ（一章一份，= 是节）
+       assemble_brief.py slides <章号>   -> build/slides-brief/<章号>-<章名>.md 与 -meta.typ（一章一份，= 是节）
        assemble_brief.py chapters        -> 有简明版幻灯片的章，GitHub Actions matrix 用的 JSON"""
 import json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,8 +50,8 @@ elif mode == 'slides':
         o += [f'# {ci}.{si}　{sn}', '', rebase(t, f'{d}/简明'), '']; present.append(si)
     if not present: sys.exit(f'第 {want} 章没有简明版幻灯片')
     p, ci, cn = secs[0][:3]
-    os.makedirs(f'{ROOT}/{B}/brief-slides', exist_ok=True)
-    path = f'{ROOT}/{B}/brief-slides/{ci}-{cn}.md'
+    os.makedirs(f'{ROOT}/{B}/slides-brief', exist_ok=True)
+    path = f'{ROOT}/{B}/slides-brief/{ci}-{cn}.md'
     open(path, 'w', encoding='utf-8').write('\n'.join(o) + '\n')
     q = lambda x: '"' + str(x).replace('\\', '\\\\').replace('"', '\\"') + '"'
     open(path[:-3] + '-meta.typ', 'w', encoding='utf-8').write(
