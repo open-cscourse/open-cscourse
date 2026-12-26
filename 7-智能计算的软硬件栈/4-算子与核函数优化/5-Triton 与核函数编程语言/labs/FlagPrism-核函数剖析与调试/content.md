@@ -6,7 +6,9 @@
 
 ![FlagPrism 双工具在天数智芯 BI-V150 平台上的工作机制对照。左侧 Profiler 依赖外部 CLI 在进程启动时挂载厂商 ixKN 重放探针并输出 Hatchet 性能树，右侧 Debugger 在 Triton 编译期直接向核函数插入采集逻辑，无需外部包裹即可按两级粒度定位数值与访存异常。](fig/workflow.svg){width=94%}
 
-本实验配套的上游实验脚本与基准核函数托管于 FlagOS 开源课程仓库 `https://github.com/flagos-ai/OpenCourse`，对应路径为 `labs/modules/module-05/iluvatar-corex-bi-v150/FlagPrism`（包含 `flagtree_profiler/` 与 `flagtree_debugger/` 两个子目录）。全部命令在配备单张天数智芯 BI-V150 的容器环境中执行仅需约 15 分钟机器运行时间；若用于课堂教学或自学精读，建议预留 1.5 至 2 小时，将重心放在理解重放时间与单次发射时间的差异、双子树 `nan` 单元格的成因以及一级与二级调试报告的配合方法上。
+本实验配套的上游实验脚本与基准核函数托管于 FlagOS 开源课程仓库 `https://github.com/flagos-ai/OpenCourse`，对应路径为 `labs/modules/module-05/iluvatar-corex-bi-v150/FlagPrism`（包含 `flagtree_profiler/` 与 `flagtree_debugger/` 两个子目录，分别存放性能剖析脚本 `exp_profiler_tianshu.py`、`exp_basic_usage.py`、`make_gap_charts_profiler.py` 与调试排错脚本 `exp_debugger_tianshu.py`、`exp_catch_nan.py`、`flagprism_report_summary.py`、`make_gap_charts_debugger.py`）。全部命令在配备单张天数智芯 BI-V150 的容器环境中执行仅需约 15 分钟机器运行时间；若用于课堂教学或自学精读，建议预留 1.5 至 2 小时，将重心放在理解重放时间与单次发射时间的差异、双子树 `nan` 单元格的成因以及一级与二级调试报告的配合方法上。
+
+在阅读脚本与日志前，还需先厘清三项贯穿全篇的平台约定。第一，`Iluvatar`、`iluvatar`、`CoreX` 与 `tianshu` 四个名称在命令行参数、目录名与底层日志中交替出现，均指向同一厂商“天数智芯”及其软件栈（实验卡型号为 `BI-V150`）。第二，天数智芯软件栈通过 CUDA 驱动兼容层接入 PyTorch，因此实验脚本中将张量放置在 `"cuda"` 设备并调用 `torch.cuda.synchronize()` 同步均属正常的兼容层复用。第三，FlagPrism 定位于跨芯片统一工具层，它与天数智芯自带的底层硬件探针 `ixKN` 属于上下游协同关系，即上层脚本按统一接口调用 `flagtree.profiler` 或 `flagtree.debugger`，底层由 FlagPrism 驱动 `ixKN` 完成硬件采集并将原始数据整理为可跨加速卡横向对比的统一报告。
 
 ::: 注意
 在正式动手前，请先牢记本实验在天数智芯 BI-V150 平台上最容易引发误判的三项实测现象。第一，上游入门脚本 `exp_basic_usage.py`（步骤 P-2）直接用 Python 运行后生成的 `.hatchet` 文件只包含空根节点，对其调用 `flagtree-profiler-viewer` 必然触发 `IndexError` 崩溃，且该脚本无法与 `--ixkn` 命令行包裹器混用，因此 P-2 仅作接口演示，切勿在此耗费排错时间。第二，`flagtree-profiler --ixkn` 即使成功完成重放并完整写出性能文件，进程退出码依然固定为 `245`，判断成功与否只能依据终端输出的 `profile written out` 提示与生成的 `.hatchet` 文件，切勿在 `set -e` 脚本或自动化流程中依赖 `$?` 退出码。第三，性能查看器打印的每张指标表都有约一半单元格显示为 `nan`，这是脚本注入标签树与底层核函数采集树并存的正常结果。
@@ -57,9 +59,11 @@ python3.12 -c "import triton; print(triton.__version__)"
 
 ## 第一部分 核函数性能剖析（Profiler）
 
-### 步骤 P-2 基础接口演示与平台限制说明
+### 步骤 P-2 剖析器工作原理、基础接口演示与平台限制
 
-进入 `flagtree_profiler` 目录运行基础用法演示脚本 `exp_basic_usage.py`。该脚本展示了 Python 代码侧的两种插桩写法，第一种是对整个目标函数做剖析包裹，第二种是在一段连续计算中通过启动、暂停（跳过中间片段）再恢复的方式只统计指定区段。
+FlagPrism Profiler 主要通过三项机制把底层核函数耗时与上层代码结构关联起来。第一项是代码区段打标机制，支持两种模式，其一是 `python` 模式，自动按调用该核函数的源文件、函数名与行号生成标签；其二是本实验主脚本采用的 `shadow` 模式，由开发者在 Python 侧通过 `with profiler.scope("elementwise")` 等上下文语句手工圈定功能模块。第二项是理论数据注入机制，由于硬件探针只测量实际耗时而不了解算子的数学定义，脚本可通过 `hook="triton"` 在核函数发射前配合 `launch_metadata` 注入理论访存字节数（`bytes`）与浮点运算次数（`flops32`），以便对照实测数据评估硬件利用率。第三项是底层采集后端机制，天数智芯使用的 `ixKN` 探针必须在目标进程启动瞬间完成挂载，无法仅靠脚本运行中途调用 `profiler.start()` 激活，因此正式测量必须通过外部命令行工具 `flagtree-profiler --ixkn` 包裹启动。
+
+除上述基于 `scope` 的标注写法外，官方文档还提供了 `exp_basic_usage.py` 演示另外两种基础会话接口。第一种是整函数包裹剖析 `profiler.profile(func, name=..., context=...)(args)`（当前版本调用后直接返回被测函数的输出张量）；第二种是分段启停剖析，依次调用 `start`、`deactivate`（暂停跳过中间段）、`activate`（恢复统计）与 `finalize`（结束写出），例如脚本内连续执行 15 次向量加法并跳过中间 5 次，设计预期为仅统计首尾共 10 次。由于天数智芯后端不允许同时开启两个会话，脚本在第一种用法末尾显式调用了 `finalize` 后再启动第二种用法。
 
 ```bash
 cd /root/flagprism-lab/flagtree_profiler
@@ -68,7 +72,7 @@ python3.12 exp_basic_usage.py
 
 脚本约 7 秒运行完毕，终端会正常打印两段用法完成提示，并在当前目录下为每种用法生成 `.hatchet`、`.meta.json`、`.timeline.json` 与 `.vendor.json` 四个文件。
 
-需要特别说明的是，上游原始文档在此处会引导读者用 `flagtree-profiler-viewer` 打开 `basic_profile_fn.hatchet` 与 `basic_region.hatchet`。在天数智芯 BI-V150 路径上，这两条查看命令必然触发 `viewer.py` 中的 `IndexError`（从空列表弹出元素失败）。直接检查生成的 JSON 文件即可看清原因，其中 `.hatchet` 仅包含一个没有任何子节点与指标的空 `ROOT` 节点，而 `.vendor.json` 中的降级原因字段明确指出天数智芯的 `ixKN` 属于外部进程级采集器，必须通过 `flagtree-profiler --ixkn` 包裹启动才能拿到设备侧数据。然而若尝试用 `flagtree-profiler --ixkn` 包裹 `exp_basic_usage.py`，由于脚本内部的 `profiler.profile()` 会开启独立会话，又会与命令行包裹器的单会话限制冲突并报错中止（即使删去第二段区域剖析与末尾 `finalize()` 调用亦然）。因此，步骤 P-2 的正确处理方式是仅通过终端输出理解两种 Python 接口语义，不对其生成文件调用查看器，直接进入步骤 P-3 获取真实性能数据。
+需要特别说明的是，上游原始文档在此处会引导读者用 `flagtree-profiler-viewer` 打开 `basic_profile_fn.hatchet` 与 `basic_region.hatchet` 验证跳过中间段是否生效。在天数智芯 BI-V150 路径上，这两条查看命令必然触发 `viewer.py` 中的 `IndexError`（从空列表弹出元素失败）。直接检查生成的 JSON 文件即可看清原因，其中 `.hatchet` 仅包含一个没有任何子节点与指标的空 `ROOT` 节点，而 `.vendor.json` 中的降级原因字段明确指出天数智芯的 `ixKN` 属于外部进程级采集器，必须通过 `flagtree-profiler --ixkn` 包裹启动才能拿到设备侧数据。然而若尝试用 `flagtree-profiler --ixkn` 包裹 `exp_basic_usage.py`，由于脚本内部的 `profiler.profile()` 会开启独立会话，又会与命令行包裹器的单会话限制冲突并报错中止（即使删去第二段区域剖析与末尾 `finalize()` 调用亦然）。因此，步骤 P-2 的正确处理方式是理解打标原理并通过终端输出熟悉两种 Python 接口语义，不对其生成文件调用查看器，直接进入步骤 P-3 获取真实性能数据。
 
 ### 步骤 P-3 运行正式剖析实验与重放采集
 
@@ -84,13 +88,30 @@ cp prof_tianshu.hatchet prof_tianshu_direct.hatchet
 
 首次运行耗时约 75 秒，绝大部分时间消耗在首次 Triton 核函数编译上，期间终端没有任何输出，请耐心等待直至打印出 `profile written out` 提示行。注意先将生成的 `prof_tianshu.hatchet` 备份为 `prof_tianshu_direct.hatchet`，防止被下一步覆盖。
 
-随后使用 `flagtree-profiler --ixkn` 启动挂载厂商 `ixkn-cli` 探针的正式重放测量。为控制重放轮数并导出底层原始报告，推荐直接执行带范围限定参数的标准测量命令（耗时约 81 秒，精确执行 20 轮核函数重放）。
+随后使用 `flagtree-profiler --ixkn` 启动挂载厂商 `ixkn-cli` 探针的正式重放测量。该命令既可按最简形式运行（耗时约 82 秒，触发 48 轮核函数重放），也可附加范围控制参数精确限定采集设备与重放次数（耗时约 81 秒，精确执行 20 轮重放，下文实测数据均取自这一受控命令）。
 
 ```bash
+# 最简形式（不限制重放次数）
+flagtree-profiler --ixkn -b iluvatar -c shadow -k triton -n prof_tianshu exp_profiler_tianshu.py
+
+# 推荐的受控形式（跳过前 2 次预热发射，仅重放测量 20 次并导出底层报告）
 flagtree-profiler --ixkn -b iluvatar -c shadow -k triton -n prof_tianshu \
   --ixkn-devices 0 --ixkn-section all --ixkn-launch-skip 2 --ixkn-launch-count 20 \
   --ixkn-export-profile prof_tianshu.ixkn exp_profiler_tianshu.py
 ```
+
+命令中各核心参数的作用汇总如下表所示。
+
+| 参数选项 | 功能说明 |
+| --- | --- |
+| `--ixkn` | 启用天数智芯 `ixKN` 外部进程硬件重放探针（天数平台必选） |
+| `-b iluvatar` | 指定后端类型（填写 `iluvatar`、`tianshu` 或 `corex` 等价，日志内部统一转为 `tianshu`） |
+| `-c shadow` | 选用 `shadow` 语义打标模式，与脚本内的 `profiler.scope(...)` 对应 |
+| `-k triton` | 开启 Triton 核函数钩子，使脚本注入的 `bytes` 与 `flops32` 理论指标生效 |
+| `-n prof_tianshu` | 指定输出文件前缀，生成 `prof_tianshu.hatchet` 等系列结果文件 |
+| `--ixkn-devices 0` / `--ixkn-section all` | 限定仅采集 0 号加速卡，并开启当前后端支持的全部指标组 |
+| `--ixkn-launch-skip 2` / `--ixkn-launch-count 20` | 跳过前 2 次预热核函数发射，随后至多采集 20 次发射以缩短等待时间 |
+| `--ixkn-export-profile prof_tianshu.ixkn` | 导出 `ixKN` 原始重放数据文件（实际落盘自动附加 `.ixkn-rep` 后缀） |
 
 观察终端日志与目录产物时，需要准确辨别以下四项工程细节。第一，命令成功结束后进程退出码为 `245`，只要看到末尾输出 `profile written out` 且生成的 `prof_tianshu.hatchet` 非空即代表剖析成功。第二，重放日志开头出现的两个带有极长 C++ 模板名的核函数来自 PyTorch 生成随机输入张量的 `torch.randn`，属于前置数据准备步骤。第三，日志中会打印一条关于主机锁页内存（`HOST MEMORY`）可能导致核函数重放异常的警告，这正是当前路径无法读取加速卡内部硬件计时器、仅保留主机侧发射耗时的直接原因。第四，参数 `--ixkn-export-profile prof_tianshu.ixkn` 实际落盘的文件名带有固定后缀，即 `prof_tianshu.ixkn.ixkn-rep`（约 127 至 221 KB）。若机器负载较高导致运行缓慢，可先将 `--ixkn-launch-count` 调小为 `4` 快速走通流程。
 
@@ -119,11 +140,11 @@ flagtree-profiler-viewer -m flagtree.ir.host_launch_duration_ns,cpu_time/ns prof
 # 查询脚本显式注入的理论访存字节数与单精度浮点运算次数
 flagtree-profiler-viewer -m bytes,flops32 prof_tianshu.hatchet --print-sorted
 
-# 按名称过滤仅查看与 rmsnorm 相关的节点
+# 按名称过滤仅查看与 rmsnorm 相关的节点（更多命令行选项可通过 -h 查看）
 flagtree-profiler-viewer -m flagtree.ir.host_launch_duration_ns prof_tianshu.hatchet -i "rmsnorm"
 ```
 
-在 BI-V150 实测中，`--list` 会列出 19 项可向父节点累加的包含性指标（inclusive metrics，包括 `bytes`、`flops32`、`flagtree.ir.host_launch_duration_ns`、`flagtree.ir.memory_read_bytes`、`flagtree.ir.memory_write_bytes` 等）和 1 项排他性指标（exclusive metric，即 `cpu_time`）。
+阅读查看器输出时，每个指标名后方会标注该指标在调用树上的聚合语义后缀。标注 `(inc)`（或无后缀）代表包含性指标，即子节点数值可向上累加至父节点（如发射耗时与字节数）；标注 `(exc)` 代表排他性指标，仅统计当前节点自身而不向上累加以免重复计算（如 `cpu_time`）；标注 `(pty)` 则代表静态属性字段（如设备编号 `device_id`），同样不参与累加。在 BI-V150 实测中，`--list` 共列出 19 项包含性指标（除性能与访存指标外，还预留了若干 `flagtree.internal.*` 内部字段）和 1 项排他性指标 `cpu_time`。
 
 阅读上述两条核心查询输出的树状表时，所有初学者都会注意到同一现象，即无论查哪一组指标，树中总有一半节点显示为 `nan`。其底层成因如下图所示。
 
@@ -151,13 +172,33 @@ flagtree-profiler-viewer -m flagtree.ir.memory_read_bytes,flagtree.ir.memory_wri
 python3 make_gap_charts_profiler.py
 ```
 
-脚本约 5 秒即可生成 `gap_1_radar.png`、`gap_2_injected.png`、`gap_3_duration.png` 与 `gap_4_availability.png`。容器已预装 `matplotlib` 与 `numpy`，且脚本自带英文字体回退逻辑，因此不会出现中文方块乱码。阅读图表时需注意，脚本内部绘制的是脚本作者预先硬编码的某次历史运行数值（例如图 3 标注为 `152.7 ms` 与 `124.4 ms`），不动态读取你刚刚生成的 `.hatchet` 文件，与本次实测值（`151.92 ms` 与 `123.51 ms`）在百分之一误差范围内吻合。
+脚本约 5 秒即可生成四张对比图，其中 `gap_1_radar.png` 用雷达图对比预期与实测各维度能力（`cpu_time` 掺入重放耗时以及耗时未挂上语义标签两项明显内凹），`gap_2_injected.png` 验证脚本注入的理论字节与运算量和公式计算完全等高零偏差，`gap_3_duration.png` 对比两个核函数的主机侧重放累加发射耗时，`gap_4_availability.png` 则以矩阵列出卡内真实执行时间、带宽利用率、占用率、硬件指令数四项英伟达私有计数器在当前路径上缺失（NO），而发射耗时、指令访存分解、读写字节、CPU 挂钟时间与理论值注入五项已完整就绪（YES）。容器已预装 `matplotlib` 与 `numpy`，且脚本自带英文字体回退逻辑，因此不会出现中文方块乱码。阅读图表时需注意，脚本内部绘制的是脚本作者预先硬编码的某次历史运行数值（例如图 3 标注为 `152.7 ms` 与 `124.4 ms`），不动态读取你刚刚生成的 `.hatchet` 文件，与本次实测值（`151.92 ms` 与 `123.51 ms`）在百分之一误差范围内吻合（上游文档曾设想通过 `--replay-mode application` 获取卡内时间，但当前 `flagtree-profiler` 命令行并未暴露该透传参数）。
 
 ## 第二部分 核函数数值与访存调试（Debugger）
 
-### 步骤 D-3 至 D-4 多级别调试运行与访存摘要边界
+### 步骤 D-2 调试器工作原理、采集级别与配置参考
 
-与必须在进程外部包裹启动的 Profiler 不同，FlagPrism Debugger 通过 `ftl.debug_collect_start` 与 `ftl.debug_collect_end` 在 Triton 编译期直接把采集代码编入核函数内部，因此只需用普通 `python3.12` 运行脚本即可。进入 `flagtree_debugger` 目录，依次在三种采集级别组合下运行主实验脚本 `exp_debugger_tianshu.py`（每次仅需 6 至 9 秒）。
+传统 CPU 调试器依赖断点与单步停机，而在成百上千条通道并发执行的加速卡核函数内部，标准 `print` 与交互式单步往往难以介入。FlagPrism Debugger 采用“核内定向插桩加事后结构化导出”的工作方式，在核函数执行期间自动记录被标记语句的计算结果与读写内存地址，运行结束后导出完整报告供逐行核对。
+
+这套机制在代码上由主机 Python 侧与设备核函数侧分工配合。主机侧通过 `import flagtree.debugger as debugger` 负责全局配置（`configure`）、开启采集管线（`activate`，必须在待调试核函数首次编译前调用）、关闭管线（`deactivate`）以及读取导出报告；核函数侧则通过 `import flagtree.language as ftl`，在 `@triton.jit` 函数内部用 `ftl.debug_collect_start(level=..., addr_level=...)` 与 `ftl.debug_collect_end()` 精确圈定需要采集的语句区间（未圈定的核内代码与外部 PyTorch 算子均不记录）。在天数智芯、昇腾等后端上，激活调试器后编译器仅向显式声明支持调试隐藏参数的核函数追加一个隐藏控制指针（`debug_launch_hidden_arg=True`），不会破坏其他普通核函数的启动调用约定。
+
+调试器的采集开销与信息详略由数值级别 `level`（环境变量 `FLAGTREE_DEBUGGER_RECORD_LEVEL`）和地址级别 `addr_level`（环境变量 `FLAGTREE_DEBUGGER_ADDR_LEVEL`）两个旋钮共同控制，`debugger.configure(...)` 则负责管理底层缓冲区容量与导出行为，核心参数汇总如下表所示。
+
+| 配置类别与参数名 | 取值或默认值 | 作用与工程约束 |
+| --- | --- | --- |
+| `level`（数值采集级别） | `1`（默认）/ `2` | `1` 仅采集每条语句的统计摘要（元素数、`nan`/`inf`/`zero` 计数、均值、极值、L2 范数）；`2` 额外将完整张量数值转储为 `.npy` 文件 |
+| `addr_level`（地址采集级别） | `0` / `1`（默认）/ `2` | `0` 不采地址；`1` 采集 `load`/`store` 首尾地址、步长、跨度、活跃通道数与连续性模式摘要；`2` 在 `level=2` 且后端可证时额外转储每通道完整地址 `.npy` |
+| `output_dir` | `/tmp/flagtree_debugger_manual` | 报告落盘目录；设为 `None` 可关闭自动落盘，但 `level=2` 下严禁为 `None` |
+| `record_capacity` | `1024` | 设备侧记录槽位上限；若报告中 `overflow_count` 非零说明槽位不足被截断，须调大重跑 |
+| `export_mode` | `POST_KERNEL_EXPORT` | 默认核函数结束后导出，亦支持流式导出 `STREAMING_EXPORT` |
+| `export_on_error` / `export_raw_records` | `False` / `False` | 控制核函数报错后是否仍尝试导出，以及是否额外写出解码后的原始记录侧车文件 `_raw_records.txt` |
+| `timeline` | `False` | 设备指令时间戳时间线开关（当前仅在英伟达与昇腾路径生效，天数 BI-V150 路径暂未启用） |
+
+日常排错应始终从默认的 `level=1, addr_level=1` 起步，仅在锁定可疑语句后需要对单个通道核查具体数值或地址时再升至 `level=2`。需要注意，开启 `level=2` 受到三条编译期与运行时硬约束保护，即 `output_dir` 不能为空、目标语句的张量形状与指针模式必须在编译期可确定且后端可合法下降、且设备记录缓冲区不得发生溢出（`overflow_count == 0`）；违反前两条会在编译期直接报错中止，避免生成看似成功实则残缺的误导性报告。
+
+### 步骤 D-3 至 D-4 多级别调试运行、报告文件体系与访存边界
+
+理解上述机制后，进入 `flagtree_debugger` 目录，依次在三种采集级别组合下直接用普通 `python3.12` 运行主实验脚本 `exp_debugger_tianshu.py`（无需外部 CLI 包裹，每次仅需 6 至 9 秒）。
 
 ```bash
 cd /root/flagprism-lab/flagtree_debugger
@@ -169,7 +210,7 @@ FLAGTREE_DEBUGGER_RECORD_LEVEL=2 FLAGTREE_DEBUGGER_ADDR_LEVEL=2 python3.12 exp_d
 
 这组命令通过两个核心参数控制插桩粒度。`RECORD_LEVEL` 控制数值采集深度，取 `1` 时仅按语句汇总元素个数、零值/无穷大/非数值计数以及均值、极值和 L2 范数；取 `2` 时还会把每条语句在每个并行实例上的完整张量数值写成独立的 `.npy` 文件（仅 `vector_add` 一个小核函数就会生成 241 个 `.npy` 文件、占用约 3.5 MB，因此日常排错应默认使用一级，仅在需要精确到单个通道时临时开启二级）。`ADDR_LEVEL` 控制访存地址采集深度，取 `0` 关闭地址统计，取 `1` 输出每个实例的首地址、对齐状态、活跃通道数、地址跨度与连续性模式摘要，取 `2` 则将每个通道的实际访存地址也转储为 `.npy` 数组。
 
-默认运行会在 `/tmp/flagtree_debugger_tianshu/` 下为 `vector_add_kernel`（`run1`）与 `rmsnorm_kernel`（`run2`）各生成一套 `.txt` 可读报告、`.json` 结构化报告与 `_op_log` 算子映射日志。执行以下命令对比两份一级报告的内容。
+默认运行会在 `/tmp/flagtree_debugger_tianshu/` 下为 `vector_add_kernel`（`run1`）与 `rmsnorm_kernel`（`run2`）按“脚本名_核函数名_时间戳_运行序号”的命名规则产出一套报告文件，包含按 Triton 源码语句组织、适合人工阅读的主报告 `.txt`（日常排错首选）、供脚本批处理的同结构 `.json`、按底层 MLIR `op_id` 组织且附带数据类型与对齐等丰富静态元信息的 `_op_log.txt` / `_op_log.json`（开启 `export_raw_records=True` 时还会生成 `_raw_records.txt`，二级模式下额外生成 `_artifacts/` 目录）。若希望在 Python 程序内直接获取报告路径与元信息，也可调用 `debugger.peek_exported_runs()`（查看不清空）、`debugger.take_exported_runs()`（取出并清空，主脚本采用此方式）或 `debugger.clear_exported_runs()`，返回的每条运行字典中直接包含 `report_path`、`json_report_path`、`op_log_report_path` 以及二级模式下的 `full_dump_artifact_dir` 与 `full_dump_index_path`。执行以下命令对比两份一级主报告的内容。
 
 ```bash
 ls -la /tmp/flagtree_debugger_tianshu
@@ -193,7 +234,7 @@ grep -n -A12 "statement:" /tmp/flagtree_debugger_nan/exp_catch_nan_buggy_kernel_
 
 1. 分母加载语句 `d = tl.load(d_ptr + offsets, mask=mask, other=0.0)` 的统计显示 `zero_count` 为 `1`、`min` 为 `0`、`nan_count` 与 `inf_count` 均为 `0`，说明输入不含 `NaN`，但分母中潜伏了一个零元素。
 2. 除法语句 `ratio = x / d` 的统计显示 `inf_count` 从 `0` 跳变为 `1`、`nan_count` 仍为 `0`、`min` 为 `-4`，说明除零操作在此处产生了一个无穷大值，但尚未产生 `NaN`。
-3. 开方语句 `root = tl.sqrt(ratio)` 的统计显示 `nan_count` 瞬间变为 `8`、`inf_count` 归零，说明全部 8 个 `NaN` 均诞生于这一条开方语句（本步骤默认设置 `addr_level=0`，因此报告中不含地址段落属于预期行为）。
+3. 开方语句 `root = tl.sqrt(ratio)` 的统计显示 `nan_count` 瞬间变为 `8`、`inf_count` 归零，说明全部 8 个 `NaN` 均诞生于这一条开方语句（本步骤默认设置 `addr_level=0`，因此报告中不含地址段落属于预期行为）。查明这两处根因后，回到核函数源码只需同时加上分母零值保护 `d_safe = tl.where(d == 0, 1.0, d)` 与非负截断保护 `tl.sqrt(tl.maximum(ratio, 0.0))`，即可彻底修复该核函数的数值缺陷。
 
 ![Debugger 在 buggy_kernel 上捕获的异常演化链与两级定位配合。一级统计先以极低开销查明零分母、单处无穷大与八处 NaN 各自出现的精确语句，二级转储再揭开为何一处除零最终演变为八个通道的 NaN。](fig/nan_chain.svg){width=96%}
 
@@ -244,7 +285,9 @@ python3 flagprism_report_summary.py "$RPT" --plot
 python3 make_gap_charts_debugger.py
 ```
 
-使用 `flagprism_report_summary.py` 时有两处实用经验。第一，如果不传路径参数，脚本默认扫描所有 `/tmp/flagtree_debugger_*` 目录并挑出时间最新的一份报告；刚刚跑完步骤 D-6 后，最新报告会变成二级目录里的文件，因此务必像上面一样显式传入目标 `.json` 路径。第二，汇总表里的语句列打印的是 JSON 内部字段路径（如 `#8 records_by_op[2].values[0].runtime` 与 `#14 records_by_op[3].values[0].runtime`），并未直接回填 Triton 源代码行文本，需按序号对照同名的 `.txt` 报告阅读。脚本生成的双面板汇总图与 `make_gap_charts_debugger.py` 生成的四张能力对比图直观概括了整套工具在当前硬件路径上的能力版图，核心边界总结如下图所示。
+使用 `flagprism_report_summary.py` 时有两处实用经验。第一，如果不传路径参数，脚本默认扫描所有 `/tmp/flagtree_debugger_*` 目录并挑出时间最新的一份报告；刚刚跑完步骤 D-6 后，最新报告会变成二级目录里的文件，因此务必像上面一样显式传入目标 `.json` 路径（若遇到不同版本字段层级变动导致表格为空，可附加 `--dump` 参数查看脚本实际解析到的 JSON 结构）。第二，汇总表里的语句列打印的是 JSON 内部字段路径（如 `#8 records_by_op[2].values[0].runtime` 与 `#14 records_by_op[3].values[0].runtime`），并未直接回填 Triton 源代码行文本，需按序号对照同名的 `.txt` 报告阅读。
+
+步骤 D-8 与 D-9 的分析与四张图表（`gap_1_radar.png` 能力雷达图、`gap_2_nan_chain.png` 异常传播柱状图、`gap_3_levels.png` 一二级开销与粒度对比图、`gap_4_availability.png` 能力热力表）完整刻画了调试器在当前天数智芯 CoreX 路径上的六项工程边界。除前文已实测验证的“地址摘要与二级逐通道地址仅覆盖编译期可证连续指针链（源自 CoreX `TTIR` 到 `TTGIR` 转换限制）”以及“除零、负数开方与长链累积漂移仍需人工结合摘要判读（当前自动精度诊断仅覆盖 `fp16`/`bf16`/`fp32` 直接截断扩展转换 `precision_conversion`）”之外，还包括设备指令时间线 `timeline=True` 暂未启用、隐藏控制指针 ABI 尚不穿透签名无法安全改写的任意辅助子函数调用图，以及报告暂不直接输出线程束编号（`warp id`）与异常通道自动聚类结论。核心可用能力与边界对照如下图所示。
 
 ![FlagPrism 在天数智芯 BI-V150 路径上的可用能力与工程边界汇总。左侧为已完整跑通并可直接用于生产排错的特性，右侧为受硬件计数器或静态指针证明限制而需特别留意的边界。](fig/boundaries.svg){width=94%}
 
