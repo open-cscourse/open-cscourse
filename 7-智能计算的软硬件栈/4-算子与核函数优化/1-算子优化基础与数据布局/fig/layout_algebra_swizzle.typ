@@ -43,7 +43,7 @@
   }
 
   unit(draw, (0.24, 0.20), (6.48, 1.56),
-    align(center)[#tiny[*内积求值* 坐标 $((1, 1), (0, 2))$ 对应右下紫块]\
+    align(center)[#tiny[坐标 $((1, 1), (0, 2))$ 对应右下紫块，由同构内积求值得]\
       #tiny[物理偏移 $1 times 16 + 1 times 4 + 0 times 8 + 2 times 1 = 22$]\
       #tiny[取零步长 $D_"Dev" = 0$ 可在同一代数下表达多卡复制]],
     bg: grey.lighten(55%), c: ink, w: 0.75pt)

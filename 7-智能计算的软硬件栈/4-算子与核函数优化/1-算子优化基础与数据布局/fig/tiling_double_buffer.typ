@@ -30,7 +30,7 @@
 
   // 右子块：分块片上融合 (6.98 .. 13.70)
   rect((6.98, 3.35), (13.70, 5.56), radius: 0.08, fill: accent.lighten(93%), stroke: 0.7pt + accent)
-  content((10.34, 5.32), anchor: "center", tiny(text(fill: accent)[*分块片上融合方案（中间暂存块锁在片上 SRAM）*]))
+  content((10.34, 5.32), anchor: "center", tiny(text(fill: accent)[*分块片上融合方案（中间暂存块驻留片上 SRAM）*]))
 
   unit(draw, (7.16, 3.58), (8.66, 5.00),
     align(center)[#tiny[*片外 HBM*\ 含光环分块\ $(T_H + K - 1)$\ $times (T_W + K - 1)$]], bg: white, c: ink, w: 0.75pt)
