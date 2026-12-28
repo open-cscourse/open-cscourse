@@ -15,8 +15,8 @@
 
   rect((0.42, 1.94), (4.73, 4.22), radius: 0.08, fill: accent.lighten(95%), stroke: (paint: accent, thickness: 0.75pt, dash: "dashed"))
   content((2.575, 3.94), anchor: "center", tiny(text(fill: accent)[*嵌套区域 `Region` 与基本块*]))
-  unit(draw, (0.60, 2.98), (4.55, 3.60), tiny[内层操作甲 `linalg.matmul`], bg: white, c: ink, w: 0.65pt)
-  unit(draw, (0.60, 2.16), (4.55, 2.78), tiny[内层操作乙 `arith.maxnumf`], bg: white, c: ink, w: 0.65pt)
+  unit(draw, (0.60, 2.98), (4.55, 3.60), tiny[子操作一（如 `linalg.matmul`）], bg: white, c: ink, w: 0.65pt)
+  unit(draw, (0.60, 2.16), (4.55, 2.78), tiny[子操作二（如 `arith.maxnumf`）], bg: white, c: ink, w: 0.65pt)
 
   unit(draw, (0.42, 1.14), (4.73, 1.72), tiny[SSA 输出结果 `Results`], new: true, w: 0.7pt)
   content((2.575, 0.48), anchor: "center", tiny[图节点、结构化循环与指令\ 共享同一套递归数据结构])

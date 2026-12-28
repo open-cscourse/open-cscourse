@@ -7,7 +7,7 @@
 
   // 上半部分：离线静态整图交换路线
   rect((0, 3.20), (W, 6.08), radius: 0.12, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(30%))
-  content((W / 2, 5.75), anchor: "center", small[*路线甲 离线静态整图导出与跨框架交换路线（ONNX / FlatBuffers）*])
+  content((W / 2, 5.75), anchor: "center", small[*路线一、离线静态整图导出与跨框架交换路线（ONNX 与 FlatBuffers）*])
 
   unit(draw, (0.24, 3.98), (2.80, 5.30),
     tiny[*训练框架模型*\ PyTorch / TF\ 离线追踪导出], bg: white, c: ink, w: 0.75pt)
@@ -25,11 +25,11 @@
       #v(2pt) #tiny[定制算子落后标准集\ 自回归分页 KV 缓存与\ 跨卡通信难固化为单图]],
     bg: warn.lighten(92%), c: warn, w: 0.75pt)
 
-  content((5.08, 3.56), anchor: "center", tiny[适用场景 拓扑固定的视觉语音模型、无 Python 环境的端侧与嵌入式部署])
+  content((5.08, 3.56), anchor: "center", tiny[适用于拓扑固定的视觉语音模型及无 Python 环境的端侧与嵌入式部署])
 
   // 下半部分：现代动静融合即时编译路线
   rect((0, 0.05), (W, 2.94), radius: 0.12, fill: accent.lighten(96%), stroke: 0.85pt + accent)
-  content((W / 2, 2.61), anchor: "center", small(text(fill: accent)[*路线乙 大模型动静融合即时编译路线（`torch.compile` 协同多层 IR 与平坦权重）*]))
+  content((W / 2, 2.61), anchor: "center", small(text(fill: accent)[*路线二、大模型动静融合即时编译路线（`torch.compile` 协同多层 IR 与平坦权重）*]))
 
   unit(draw, (0.24, 0.78), (3.34, 2.16),
     tiny[*动态宿主编排层*\ Python 连续批处理\ 分页 KV 缓存表管理], bg: white, c: ink, w: 0.75pt)
@@ -46,5 +46,5 @@
   unit(draw, (11.08, 0.78), (13.96, 2.16),
     tiny[*异构协同执行*\ 自编译融合核函数\ 协同手写库与通信], bg: white, c: ink, w: 0.75pt)
 
-  content((W / 2, 0.38), anchor: "center", tiny(text(fill: accent)[核心优势 保留动态推理服务系统调度灵活性，同时对计算与访存热点子图实施原位跨层编译加速]))
+  content((W / 2, 0.38), anchor: "center", tiny(text(fill: accent)[兼顾动态推理服务系统调度灵活性与热点子图的原位跨层编译加速]))
 })
