@@ -81,7 +81,7 @@
 
     unit(draw, (3.85, 1.35), (8.15, 4.72),
       align(center)[
-        #small[#text(fill: accent, weight: "bold")[第一步　直方图与块对齐前缀和重排]]\
+        #small[#text(fill: accent, weight: "bold")[1. 直方图统计与块对齐前缀和重排]]\
         #v(3pt)
         #tiny[按张量核心分块边长 $B_M = 64$ 向上取整]\
         #tiny[专家 0 占 3 块，专家 1 占 1 块，专家 2 占 3 块]\
@@ -93,7 +93,7 @@
 
     unit(draw, (8.85, 1.35), (13.55, 4.72),
       align(center)[
-        #small[#text(fill: accent, weight: "bold")[第二、三步　持久化分组矩阵乘与合并]]\
+        #small[#text(fill: accent, weight: "bold")[2. 持久化分组矩阵乘与反向加权合并]]\
         #v(3pt)
         #tiny[单个常驻核函数驻留全部流式多处理器]\
         #tiny[按虚拟分块表连续认领各专家 $B_M times B_N$ 任务]\

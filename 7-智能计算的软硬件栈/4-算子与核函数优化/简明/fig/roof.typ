@@ -62,22 +62,22 @@
     // 右侧两类算子决策卡片（x 从 8.85 到 13.55）
     unit(draw, (8.85, 2.85), (13.55, 4.72),
       align(center)[
-        #text(size: 6.6pt, weight: "bold", fill: warn)[拐点左侧　访存受限区（$I < 156$）]\
+        #text(size: 6.6pt, weight: "bold", fill: warn)[访存受限区（拐点左侧，$I < 156$）]\
         #v(2pt)
         #tiny[激活、RMSNorm、Softmax、解码矩阵向量乘]\
         #tiny[算术单元九成以上周期闲置等待片外总线]\
-        #tiny[出路一是 128 位合并向量化吃满 2.0 TB/s]\
-        #tiny[出路二是跨算子片上融合砍掉中间显存往返]
+        #tiny[方向一是 128 位合并向量化用满 2.0 TB/s]\
+        #tiny[方向二是跨算子片上融合省去中间显存往返]
       ], bad: true)
 
     unit(draw, (8.85, 0.72), (13.55, 2.58),
       align(center)[
-        #text(size: 6.6pt, weight: "bold", fill: accent)[拐点右侧　算力受限区（$I >= 156$）]\
+        #text(size: 6.6pt, weight: "bold", fill: accent)[计算密集区（拐点右侧，$I >= 156$）]\
         #v(2pt)
         #tiny[大尺寸矩阵乘、多通道卷积、长序列预填充]\
         #tiny[每读 1 个 2 字节半精度数须算满 312 FLOP]\
-        #tiny[出路一是共享内存加寄存器分块留住片上复用]\
-        #tiny[出路二是异或无冲突排布配双缓冲隐藏搬运]
+        #tiny[方向一是共享内存加寄存器分块留住片上复用]\
+        #tiny[方向二是异或无冲突排布配双缓冲隐藏搬运]
       ], new: true)
   })
 } else {
@@ -88,7 +88,7 @@
     content((3.22, 4.58), text(size: 6.6pt, weight: "bold", fill: accent)[片上共享内存 32 路存储体（每体宽 4 字节）])
 
     // 未交错示意（4x4 缩影）
-    content((1.62, 4.12), tiny[#text(fill: warn, weight: "bold")[直接按行存放（同列撞同一体）]])
+    content((1.62, 4.12), tiny[#text(fill: warn, weight: "bold")[直接按行存放（同列落入同一体）]])
     let cw = 0.62
     let ch = 0.42
     for r in range(4) {
@@ -103,7 +103,7 @@
           tiny[#text(fill: if hit { warn } else { ink })[B#c]])
       }
     }
-    content((1.62, 1.88), tiny[#text(fill: warn)[同列挤进 B0 串行排队]])
+    content((1.62, 1.88), tiny[#text(fill: warn)[同列落入 B0 串行访问]])
 
     // 异或 Swizzle 示意
     content((4.82, 4.12), tiny[#text(fill: accent, weight: "bold")[异或交错 $c' = c xor r$（零填充）]])

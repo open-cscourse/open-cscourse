@@ -65,7 +65,7 @@
   line((x0, y0 + 48 * sy), (x0 + 6 * sx, y0 + 48 * sy),
     stroke: (paint: warn, thickness: 0.75pt, dash: "dotted"))
   content((x0 + 6 * sx, y0 + 48 * sy + 0.05), anchor: "south-east",
-    tiny(text(fill: warn)[时间序适配被窄洞卡在 48 MiB]))
+    tiny(text(fill: warn)[按时间序适配受窄空隙限制停在 48 MiB]))
 
   line((x0, y0), (x0 + 6.12 * sx, y0), stroke: 0.8pt + ink, mark: arrow(ink))
   line((x0, y0), (x0, y0 + 50 * sy), stroke: 0.8pt + ink, mark: arrow(ink))

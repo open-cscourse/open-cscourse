@@ -118,7 +118,7 @@
 
     // 下半部分 净化后的无副作用 SSA 图级 IR 移交 7.3 AI 编译器
     rect((0.0, 0.30), (9.35, 2.85), radius: 0.12, stroke: 1.0pt + accent, fill: accent.lighten(95%))
-    content((0.20, 2.58), anchor: "west", text(size: 6.5pt, weight: "bold", fill: accent)[框架移交契约  无副作用静态单赋值图级中间表示（SSA Graph IR）])
+    content((0.20, 2.58), anchor: "west", text(size: 6.5pt, weight: "bold", fill: accent)[框架向编译器移交无副作用的静态单赋值图级中间表示（SSA Graph IR）])
 
     unit(draw, (0.25, 1.35), (2.15, 2.20), align(center)[占位符节点\ #tiny[$X, W, b$ 元数据]], bg: white, new: true)
     unit(draw, (2.60, 1.35), (4.65, 2.20), align(center)[前向纯算子链\ #tiny[原地改写已函数化]], bg: white, new: true)

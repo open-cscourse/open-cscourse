@@ -40,7 +40,7 @@
   ])
 
   unit(draw, (5.96, 3.65), (13.11, 4.78), align(center)[
-    #text(weight: "bold", fill: accent)[第一层  图级中间表示（纯函数式数据流图）]\
+    #text(weight: "bold", fill: accent)[图级中间表示（纯函数式数据流图）]\
     #small[代数化简、纵向与横向算子融合、按生命周期静态显存装箱]
   ], new: true, bg: white)
 
@@ -48,7 +48,7 @@
   content((9.7, 3.44), anchor: "west", tiny[划定无环融合子图与工作区偏移])
 
   unit(draw, (5.96, 1.98), (13.11, 3.24), align(center)[
-    #text(weight: "bold", fill: accent)[第二层  张量程序级中间表示（显式多重循环）]\
+    #text(weight: "bold", fill: accent)[张量程序级中间表示（显式多重循环）]\
     #small[计算与调度分离，分块重排、多面体依赖校验与自动搜索调优]
   ], new: true, bg: white)
 
@@ -56,7 +56,7 @@
   content((9.7, 1.77), anchor: "west", tiny[固定微块尺寸、片上作用域与分派])
 
   unit(draw, (5.96, 0.2), (13.11, 1.56), align(center)[
-    #text(weight: "bold", fill: accent)[第三层  块与线程硬件级中间表示（布局与指令）]\
+    #text(weight: "bold", fill: accent)[块与线程硬件级中间表示（布局与指令）]\
     #small[微块张量化为矩阵原语，推导宽向量对齐，织入异步搬运流水]
   ], new: true, bg: white)
 })

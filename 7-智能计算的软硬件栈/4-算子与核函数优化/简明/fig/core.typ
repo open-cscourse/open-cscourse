@@ -30,7 +30,7 @@
       new: true, bg: white)
     unit(draw, (3.95, 1.15), (7.45, 2.52),
       align(center)[
-        #small[#text(fill: accent, weight: "bold")[第一级截留　片外读取缩减 $B$ 倍]]\
+        #small[#text(fill: accent, weight: "bold")[共享内存分块使片外读取缩减 $B$ 倍]]\
         #tiny[半精度算术强度跃升至 $64$ FLOP/Byte]\
         #tiny[配二级缓存块组重排顺利跨过拐点 156]
       ], bg: white)
@@ -45,7 +45,7 @@
       ], new: true, bg: white)
     unit(draw, (8.9, 1.15), (13.3, 2.48),
       align(center)[
-        #small[#text(fill: accent, weight: "bold")[第二级截留　32 位部分和驻留不出片]]\
+        #small[#text(fill: accent, weight: "bold")[寄存器外积使 32 位部分和驻留片上]]\
         #tiny[片上共享内存读带宽需求再降 $T = 8$ 倍]\
         #tiny[走完全部 $K / B_K$ 步才将最终结果写回一次]
       ], bg: white)
@@ -54,7 +54,7 @@
     line((2.75, 3.35), (3.75, 3.35), stroke: 1.1pt + accent, mark: arrow(accent))
     content((3.25, 3.55), anchor: "south", tiny[#text(fill: accent)[按块搬入]])
     line((7.65, 3.35), (8.65, 3.35), stroke: 1.1pt + accent, mark: arrow(accent))
-    content((8.15, 3.55), anchor: "south", tiny[#text(fill: accent)[外积喂数]])
+    content((8.15, 3.55), anchor: "south", tiny[#text(fill: accent)[外积取数]])
     line((11.1, 0.85), (11.1, 0.35), (1.38, 0.35), (1.38, 0.85),
       stroke: (paint: ink, thickness: 0.85pt, dash: "dashed"), mark: arrow(ink))
     content((6.25, 0.12), tiny[累加完成后的 $B times B$ 输出块仅在尾声写回片外显存一次])
@@ -139,11 +139,11 @@
     rect((8.15, 1.35), (13.55, 4.75), radius: 0.12, stroke: 1.0pt + accent, fill: accent.lighten(91%))
     content((10.85, 4.48), text(size: 6.5pt, weight: "bold", fill: accent)[寄存器与张量核心在线重缩放递推])
     unit(draw, (8.38, 3.35), (13.32, 4.18),
-      align(center)[#small[第一步　算局部点积 $S_(i j) = (Q_i K_j^top) \/ sqrt(d)$]], bg: white)
+      align(center)[#small[1. 计算局部点积 $S_(i j) = (Q_i K_j^top) \/ sqrt(d)$]], bg: white)
     unit(draw, (8.38, 2.45), (13.32, 3.22),
-      align(center)[#small[第二步　新最大值 $m'$，旧 $ell, tilde(O)$ 乘 $e^(m - m')$]], new: true, bg: white)
+      align(center)[#small[2. 更新行最大值 $m'$，旧 $ell, tilde(O)$ 乘 $e^(m - m')$]], new: true, bg: white)
     unit(draw, (8.38, 1.55), (13.32, 2.32),
-      align(center)[#small[第三步　就地累加 $e^(S_(i j) - m') V_j$，扫完除 $ell$]], new: true, bg: white)
+      align(center)[#small[3. 原地累加 $e^(S_(i j) - m') V_j$，扫完除 $ell$]], new: true, bg: white)
 
     line((2.55, 3.76), (3.6, 3.76), stroke: 0.95pt + accent, mark: arrow(accent))
     line((2.55, 2.36), (3.6, 2.36), stroke: 0.95pt + ink, mark: arrow(ink))
@@ -153,6 +153,6 @@
     // 底部被砍掉的 2 GiB 往返路径对比
     rect((0.0, 0.15), (13.55, 0.98), radius: 0.1, stroke: (paint: warn, thickness: 0.85pt, dash: "dashed"), fill: warn.lighten(94%))
     content((6.78, 0.56),
-      tiny[#text(fill: warn, weight: "bold")[被彻底省去的片外往返]　朴素实现须落地单头 $32768^2$ 半精度分数矩阵 $S$ 与概率矩阵 $P$（单张即占 2 GiB，读写超 8 GiB），现零字节落回片外显存])
+      tiny[朴素实现须在片外实例化单头 $32768^2$ 半精度分数矩阵 $S$ 与概率矩阵 $P$（单张占 2 GiB，读写超 8 GiB），#text(fill: warn, weight: "bold")[片上重缩放后零字节落回片外显存]])
   })
 }

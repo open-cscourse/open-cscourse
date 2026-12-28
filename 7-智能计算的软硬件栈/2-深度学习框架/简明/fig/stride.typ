@@ -4,7 +4,7 @@
 #canvas(length: 1cm, {
   import draw: *
   // 左半部分 同一块 12 元素连续缓冲区与三组零拷贝视图元数据
-  content((0.0, 4.55), anchor: "west", text(weight: "bold", fill: accent)[零拷贝步长寻址  $k = "offset" + sum_m i_m dot "stride"[m]$])
+  content((0.0, 4.55), anchor: "west", text(weight: "bold", fill: accent)[零拷贝步长寻址公式 $k = "offset" + sum_m i_m dot "stride"[m]$])
   content((0.0, 4.0), anchor: "west", tiny[物理缓冲区 buf（12 个连续元素）])
   for k in range(12) {
     let x = k * 0.55

@@ -39,7 +39,7 @@
     // 右侧 其余求导路径的硬瓶颈与有限精度联合化简
     let rx = 7.20
     unit(draw, (rx, 3.18), (13.35, 4.28),
-      align(center)[#small[数值有限差分  $(L(theta + epsilon e_i) - L(theta - epsilon e_i)) / (2 epsilon)$]\ #tiny[需 $2 times 10^9$ 遍前向；截断与舍入误差相抵，单精度仅 $10^(-3)$ 精度]])
+      align(center)[#small[数值有限差分（$(L(theta + epsilon e_i) - L(theta - epsilon e_i)) / (2 epsilon)$）]\ #tiny[需 $2 times 10^9$ 遍前向；截断与舍入误差相抵，单精度仅 $10^(-3)$ 精度]])
     unit(draw, (rx, 1.90), (13.35, 2.96),
       align(center)[#small[符号微分（代数公式树展开）]\ #tiny[共享中间子式被拆开重复复制，$L$ 层复合导数长度按 $O(2^L)$ 膨胀]])
     unit(draw, (rx, 0.48), (13.35, 1.70),
@@ -49,7 +49,7 @@
 } else {
   canvas(length: 1cm, {
     import draw: *
-    content((0.0, 4.55), anchor: "west", text(weight: "bold", fill: accent)[64 层串行网络的激活显存账本，分段检查点取 $k = sqrt(L) = 8$ 把峰值压至四分之一])
+    content((0.0, 4.55), anchor: "west", text(weight: "bold", fill: accent)[64 层串行网络的激活显存开销，分段检查点取 $k = sqrt(L) = 8$ 将峰值压至四分之一])
 
     let x0 = 2.15
     let bw = 0.135
@@ -79,7 +79,7 @@
 
     // 底部公式与算力收支汇总框
     unit(draw, (0.0, 0.35), (13.35, 1.35),
-      align(center)[#small[通用权衡  驻留激活上限 $ceil(L / k) + k$，取段长 $k approx sqrt(L)$ 时峰值激活显存降至 $2 sqrt(L) = O(sqrt(L))$]\ #tiny[非检查点层仅重算一遍前向，总训练计算量从约 $3 L$（1 前向 + 2 反向）增至不到 $4 L$，多花不足三分之一算力换取平方根级显存]],
+      align(center)[#small[分段重计算通用权衡（驻留激活上限 $ceil(L / k) + k$，取段长 $k approx sqrt(L)$ 时峰值激活显存降至 $2 sqrt(L) = O(sqrt(L))$）]\ #tiny[非检查点层仅重算一遍前向，总训练计算量从约 $3 L$（1 前向 + 2 反向）增至不到 $4 L$，多花不足三分之一算力换取平方根级显存]],
       new: true)
   })
 }
