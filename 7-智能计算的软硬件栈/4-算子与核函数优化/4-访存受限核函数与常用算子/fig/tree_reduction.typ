@@ -39,7 +39,7 @@
     unit(draw, (x0 - 0.34, 0.74), (x0 + 0.34, 1.26), tiny[$T_#k$], new: true)
   }
   unit(draw, (3.55, 0.74), (6.60, 1.26),
-    tiny[后半线程束整束退休], bg: grey, c: ink.lighten(35%))
+    tiny[后半线程束整束退出], bg: grey, c: ink.lighten(35%))
   content((3.44, 0.38), anchor: "center", tiny[跨度入 $32$ 内改用寄存器洗牌，省去共享内存与块同步])
 
   // 右半栏：Brent 定理算法级联（线程粗化）

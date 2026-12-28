@@ -7,7 +7,7 @@
 
   // 左半栏：全量对数几率矩阵落地 HBM 爆炸
   unit(draw, (0, 0.10), (6.55, 5.75), [], bg: warn.lighten(95%), c: warn, w: 0.8pt)
-  content((3.28, 5.44), anchor: "center", small(text(fill: warn)[*朴素全词表实例化（显存峰值爆炸）*]))
+  content((3.28, 5.44), anchor: "center", small(text(fill: warn)[*朴素全词表实例化（显存峰值激增）*]))
 
   unit(draw, (0.35, 4.25), (6.20, 5.10),
     tiny[隐状态 $H$（$32768 times 4096$） \ 乘完整词表投影权重 $W^T$（词表 $V$ 达 $128256$）], bg: white, c: warn)
