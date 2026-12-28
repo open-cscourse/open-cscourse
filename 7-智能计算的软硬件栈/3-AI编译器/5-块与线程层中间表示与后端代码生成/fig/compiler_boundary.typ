@@ -6,7 +6,7 @@
 
   // 左面板：通用编译器甜点区（卡片宽 6.20 cm，单行 tiny 不超过 21 字，标题不超过 17 字）
   rect((0, 1.40), (6.72, 5.95), radius: 0.12, fill: okc.lighten(94%), stroke: 0.9pt + okc)
-  content((3.36, 5.62), anchor: "center", small(text(fill: okc)[*通用图编译器自动优化甜点区（7.3）*]))
+  content((3.36, 5.62), anchor: "center", small(text(fill: okc)[*通用图编译器优势适用区（7.3）*]))
 
   unit(draw, (0.26, 4.18), (6.46, 5.26),
     [*长链逐元素激活与残差加融合*\ #v(2pt) #tiny[循环迭代空间严格对齐，消除片外显存读写往返]],
@@ -22,7 +22,7 @@
 
   // 右面板：7.4 专用算子与精调核函数攻坚区（卡片宽 6.28 cm，单行 tiny 不超过 21 字）
   rect((7.20, 1.40), (14.00, 5.95), radius: 0.12, fill: warn.lighten(94%), stroke: 0.9pt + warn)
-  content((10.60, 5.62), anchor: "center", small(text(fill: warn)[*专用算子与精调核函数攻坚区（7.4）*]))
+  content((10.60, 5.62), anchor: "center", small(text(fill: warn)[*专用算子与精调核函数定制区（7.4）*]))
 
   unit(draw, (7.46, 4.46), (13.74, 5.28),
     [*跨块在线重排与异步流水（7.4.6）*\ #v(1pt) #tiny[在线重缩放改写归约次序，绑定线程束角色分工]],
