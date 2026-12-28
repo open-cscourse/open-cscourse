@@ -109,9 +109,9 @@ def estimate_warp_occupancy(base_regs, regs_per_stage, num_stages,
 
 ## 算子集收编、前反向联合划分与厂商库分派
 
-剖析完单核函数从循环表示直达机器码的下降管线后，我们将视角拉回端到端深度学习编译栈，回答两项全局架构问题，即面对逾两千种高层算子且涵盖前反向传播的现代框架（如 PyTorch 2），后端如何以可控复杂度接入多芯片生态，又如何在“自动生成融合核函数”与“直接调用厂商高性能算子库”之间择优。以 PyTorch 2（`TorchDynamo`、`AOTAutograd` 与 `TorchInductor`）及 OpenXLA 为代表的现代编译栈通过“算子集收编—前反向联合最小割划分—混合后端择优分派”三级流水给出了工程解答[^pytorch2-asplos]，整体架构如下图所示。
+剖析完单核函数从循环表示直达机器码的下降管线后，我们将视角拉回端到端深度学习编译栈，回答两项全局架构问题，即面对逾两千种高层算子且涵盖前反向传播的现代框架（如 PyTorch 2），后端如何以可控复杂度接入多芯片生态，又如何在“自动生成融合核函数”与“直接调用厂商高性能算子库”之间择优。以 PyTorch 2（`TorchDynamo`、`AOTAutograd` 与 `TorchInductor`）及 OpenXLA 为代表的现代编译栈通过“算子集收编—前反向联合最小割划分—混合后端择优分派”三级流水给出了工程解答[^pytorch2-backend-asplos]，整体架构如下图所示。
 
-[^pytorch2-asplos]: PyTorch 2 的端到端编译架构由 Jason Ansel 等人在 2024 年编程语言与操作系统体系结构国际会议（ASPLOS）论文《PyTorch 2, Faster Machine Learning Through Dynamic Python Bytecode Transformation and Graph Compilation》中系统阐述，确立了算子集收编、AOTAutograd 前反向联合最小割划分与 TorchInductor 循环级后端生成相结合的现代动态框架编译范式。
+[^pytorch2-backend-asplos]: PyTorch 2 的端到端编译架构由 Jason Ansel 等人在 2024 年编程语言与操作系统体系结构国际会议（ASPLOS）论文《PyTorch 2, Faster Machine Learning Through Dynamic Python Bytecode Transformation and Graph Compilation》中系统阐述，确立了算子集收编、AOTAutograd 前反向联合最小割划分与 TorchInductor 循环级后端生成相结合的现代动态框架编译范式。
 
 ![现代深度学习编译栈从算子集收编、前反向联合图最小割划分到自动融合代码生成与厂商算子库混合分派的三阶段全栈流水。](fig/inductor_offload.svg){width=94%}
 

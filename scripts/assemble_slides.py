@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from structure import walk, ROOT
 def rebase(text, d):
     """小节里的相对图片路径改成相对仓库根的绝对路径（typst 以 --root . 编译）。"""
-    return re.sub(r'(!\[[^\]]*\]\()(?![a-z]+://|/)([^)\s]+)', lambda m: f'{m.group(1)}/{d}/{m.group(2)}', text)
+    return re.sub(r'(!\[(?:(?!\]\()[^\n])*\]\()(?![a-z]+://|/)([^)\s]+)', lambda m: f'{m.group(1)}/{d}/{m.group(2)}', text)
 want = sys.argv[1]
 rows = [r for r in walk() if f'{r[1]}.{r[3]}' == want and r[7]]
 only = int(sys.argv[2]) if len(sys.argv) > 2 else None
