@@ -36,7 +36,7 @@
 
   // 第一级 片外显存 -> 线程块共享内存
   unit(draw, (4.80, 3.20), (8.90, 5.52),
-    align(center)[#small(text(fill: accent)[*第一层 线程块共享内存*])\
+    align(center)[#small(text(fill: accent)[*线程块级共享内存分块*])\
       #v(2pt)
       #tiny[输出块 $B_M times B_N$ 沿 $K$ 步进 $B_K$ \
         块内线程 $128$ 位向量化合并读 \
@@ -49,7 +49,7 @@
 
   // 第二级 共享内存 -> 线程二维外积寄存器
   unit(draw, (9.55, 3.20), (13.68, 5.52),
-    align(center)[#small(text(fill: okc)[*第二层 二维外积寄存器*])\
+    align(center)[#small(text(fill: okc)[*线程级二维外积寄存器分块*])\
       #v(2pt)
       #tiny[单线程取列片段 $T_M times 1$ \
         与行片段 $1 times T_N$ 入私有寄存器 \
