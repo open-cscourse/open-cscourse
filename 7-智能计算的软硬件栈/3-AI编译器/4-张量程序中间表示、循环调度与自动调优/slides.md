@@ -41,7 +41,7 @@ def split_and_reorder(axes, split_factors, new_order):
     return {"loops": reordered, "bounds": bounds, "splits": dict(split_factors)}
 ```
 
-拆分与重排在不触碰原始数学公式的前提下将三维循环扩展为多级分块树，再串联线程绑定、短向量化、定长展开以及释放长归约维并行度的归约轴分解原语。
+拆分与重排在无需修改上层计算定义的前提下将三维循环扩展为多级分块树，再串联线程绑定、短向量化、定长展开以及释放长归约维并行度的归约轴分解原语。
 
 ## 循环携带依赖与距离向量合法性判定
 
@@ -138,4 +138,4 @@ def simulated_annealing_autotune(candidates, score_fn, budget=28, seed=42):
 ```
 :::
 
-代价模型先剔除超出片上缓存上限的分块，模拟退火在离散旋钮网格上以约一成评估预算锁定全局最优高吞吐配置。
+代价模型先剔除超出片上缓存上限的分块，模拟退火在离散参数网格上以约一成评估预算锁定全局最优高吞吐配置。
