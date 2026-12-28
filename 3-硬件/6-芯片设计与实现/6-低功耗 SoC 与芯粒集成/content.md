@@ -24,9 +24,9 @@
 
 在通用处理器集群内部，异构 SoC 普遍采用共享同一指令集（如 ARMv9 或 RISC-V）而微结构分化的“大小核异构架构”。其中，“高性能乱序大核”（第 3.2 节）配备宽取指译码、深重排序缓冲（ROB）、多级分支预测与大容量私有二级（`L2`）缓存，选用驱动强而漏电较高的低阈值（`LVT`）单元库实现（第 3.6.1 节），专职以高单线程吞吐攻克应用冷启动与前台交互突发线程；相比之下，“高能效小核”采用窄发射顺序或轻度乱序流水线，精简推测与重命名结构并选用低漏电标准阈值（`SVT`）库实现，以大核约四分之一的面积与数分之一的每指令能耗长时承载后台常驻服务，由第 4.1 节操作系统能量感知调度器（EAS）按线程负载动态迁移。
 
-面对图形渲染、神经网络张量乘加、相机原始图像降噪与超高清视频压缩等高并行负载，SoC 进一步集成了图形处理器（GPU）、神经网络处理器（Neural Processing Unit，简称 NPU）、图像信号处理器（Image Signal Processor，简称 ISP）与硬件视频编解码器等“领域专用加速器”（Domain-Specific Accelerator，简称 DSA）[^horowitz-energy]。为何专用数据通路能比通用乱序核取得一至两个数量级（`10` 倍至 `100` 倍）的每瓦算力（`GOPS/W`）跃升？根源在于指令执行的能量分布账本。在先进纳米节点下，硬件乘加器门电路完成一次 `16` 位浮点或 `32` 位整数乘加（MAC）仅耗能约 `0.8 pJ`；然而通用乱序超标量核每执行一条标量指令，都必须在组相联指令缓存读取、多路复杂译码、寄存器重命名、内容可寻址发射队列广播唤醒、重排序缓冲维护，以及多端口寄存器堆与一级数据缓存标签比对（第 3.3 节）上累计付出逾 `90 pJ` 的控制与访存税，致使纯算术有效能量占比不足 `1%`！
+面对图形渲染、神经网络张量乘加、相机原始图像降噪与超高清视频压缩等高并行负载，SoC 进一步集成了图形处理器（GPU）、神经网络处理器（Neural Processing Unit，简称 NPU）、图像信号处理器（Image Signal Processor，简称 ISP）与硬件视频编解码器等“领域专用加速器”（Domain-Specific Accelerator，简称 DSA）[^horowitz-energy-soc]。为何专用数据通路能比通用乱序核取得一至两个数量级（`10` 倍至 `100` 倍）的每瓦算力（`GOPS/W`）跃升？根源在于指令执行的能量分布账本。在先进纳米节点下，硬件乘加器门电路完成一次 `16` 位浮点或 `32` 位整数乘加（MAC）仅耗能约 `0.8 pJ`；然而通用乱序超标量核每执行一条标量指令，都必须在组相联指令缓存读取、多路复杂译码、寄存器重命名、内容可寻址发射队列广播唤醒、重排序缓冲维护，以及多端口寄存器堆与一级数据缓存标签比对（第 3.3 节）上累计付出逾 `90 pJ` 的控制与访存税，致使纯算术有效能量占比不足 `1%`！
 
-[^horowitz-energy]: 纳米 CMOS 工艺下通用处理器指令控制、缓存访问与基础算术运算的皮焦级能量分解数据，参见 Mark Horowitz 在 2014 年国际固态电路会议（ISSCC）发表的主旨论文《Computing's Energy Problem (and what we can do about it)》，以及 John L. Hennessy 与 David A. Patterson《A New Golden Age for Computer Architecture》。
+[^horowitz-energy-soc]: 纳米 CMOS 工艺下通用处理器指令控制、缓存访问与基础算术运算的皮焦级能量分解数据，参见 Mark Horowitz 在 2014 年国际固态电路会议（ISSCC）发表的主旨论文《Computing's Energy Problem (and what we can do about it)》，以及 John L. Hennessy 与 David A. Patterson《A New Golden Age for Computer Architecture》。
 
 反观领域专用加速器（如 NPU 脉动阵列），其微结构通过三项机制削除了非计算开销。第一是宽阵列摊销控制，单次取指译码同时驱动成百上千个乘加处理单元（PE）运转，把单次运算分摊的控制能耗压至 `0.5 pJ` 以下；第二是剔除硬件推测与缓存标签税，省去分支预测与乱序重命名，改用编译器静态调度的近端“暂存器存储器”（Scratchpad SRAM）；第三是脉动阵列（Systolic Array）相邻处理单元间经极短局部寄存器直连传递权重与部分和，免除中间结果反复读写远端存储体。配套代码 `code/low_power_chiplet.py` 中的 `compare_core_vs_dsa_energy` 定量核算了该能效飞跃。
 
