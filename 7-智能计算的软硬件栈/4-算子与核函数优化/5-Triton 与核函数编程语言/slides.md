@@ -69,7 +69,7 @@ def shared_bank_conflicts(num_lanes, row_stride, use_swizzle=False, num_banks=32
     return max(bank_hits.values())
 ```
 
-朴素行优先排布下，单条线程束按列读取行步长为 `32` 的共享内存分块会全部挤向第 `0` 号存储体造成 `32` 路串行冲突；TTGIR 的 `#shared` 布局施加异或重排 `col ^ (row % 32)` 后，无需额外空间即可降至 `1` 路无冲突访问。
+朴素行优先排布下，单条线程束按列读取行步长为 `32` 的共享内存分块会全部落入第 `0` 号存储体造成 `32` 路串行冲突；TTGIR 的 `#shared` 布局施加异或重排 `col ^ (row % 32)` 后，无需额外空间即可降至 `1` 路无冲突访问。
 
 ## 自动调优资源约束与四级分层排错阶梯
 
@@ -115,4 +115,4 @@ def evaluate_generated_kernel(candidate_fn, ref_fn, test_inputs, baseline_ms, ca
     return {"correct": True, "speedup": round(speedup, 3), "fast_p": speedup > speedup_p, "reason": "ok"}
 ```
 
-审查器先解析语法树静态拦截偷调现成算子库，再以随机地址与非整除形状动态拦截缓存复用和漏写掩码投机，最后按 $\text{fast}_p$ 联合指标判定是否入库。
+审查器先解析语法树静态拦截违规调用现成算子库，再以随机地址与非整除形状动态拦截缓存复用和漏写掩码投机，最后按 $\text{fast}_p$ 联合指标判定是否入库。
