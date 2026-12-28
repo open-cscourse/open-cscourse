@@ -26,15 +26,15 @@
   content((dx + 3.425, 6.10), anchor: "center", text(fill: accent)[*Mirage 三层分层图与概率指纹超优化*])
 
   unit(draw, (dx + 0.28, 4.80), (dx + 6.57, 5.70),
-    tiny[*第一层 内核级计算图（Kernel Graph）*\ 描述片外全局张量变换与跨算子融合边界],
+    tiny[*内核级计算图（Kernel Graph）*\ 描述片外全局张量变换与跨算子融合边界],
     bg: white, c: accent, w: 0.8pt)
 
   unit(draw, (dx + 0.28, 3.62), (dx + 6.57, 4.52),
-    tiny[*第二层 线程块级分块图（Block Graph）*\ 搜索共享内存循环切分与跨归约延迟缩放],
+    tiny[*线程块级分块图（Block Graph）*\ 搜索共享内存循环切分与跨归约延迟缩放],
     new: true, w: 0.8pt)
 
   unit(draw, (dx + 0.28, 2.44), (dx + 6.57, 3.34),
-    tiny[*第三层 线程级寄存器图（Thread Graph）*\ 编排寄存器片段内逐元素缩放与局部累加],
+    tiny[*线程级寄存器图（Thread Graph）*\ 编排寄存器片段内逐元素缩放与局部累加],
     bg: white, c: accent, w: 0.8pt)
 
   line((dx + 3.425, 4.80), (dx + 3.425, 4.52), stroke: 0.75pt + accent, mark: (start: "stealth", end: "stealth", fill: accent, scale: 0.6))
