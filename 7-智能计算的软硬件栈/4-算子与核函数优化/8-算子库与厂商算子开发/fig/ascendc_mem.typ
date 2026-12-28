@@ -25,10 +25,10 @@
     new: true)
 
   unit(draw, (6.82, 4.70), (9.06, 5.38),
-    align(center)[#tiny[#text(fill: accent)[*L0A (`A2`)*] 左分块]],
+    align(center)[#tiny[#text(fill: accent)[*L0A（左块 `A2`）*]]],
     new: true)
   unit(draw, (6.82, 3.88), (9.06, 4.56),
-    align(center)[#tiny[#text(fill: accent)[*L0B (`B2`)*] 右分块]],
+    align(center)[#tiny[#text(fill: accent)[*L0B（右块 `B2`）*]]],
     new: true)
 
   line((6.16, 4.98), (6.80, 5.04), stroke: 0.75pt + accent, mark: arrow(accent))

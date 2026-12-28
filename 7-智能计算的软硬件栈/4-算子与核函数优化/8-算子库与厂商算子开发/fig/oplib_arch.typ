@@ -9,21 +9,21 @@
   content((3.425, 5.62), anchor: "center", [*工业级算子库三层解耦架构*])
 
   unit(draw, (0.30, 4.02), (6.55, 5.28),
-    align(center)[#text(fill: accent)[*第一层 对外契约接口与描述符层*] \
+    align(center)[#text(fill: accent)[*对外契约接口与描述符层*] \
       #tiny[封装张量形状步长描述符、设备流句柄与状态契约 \ 典型代表含 cuBLAS、cuDNN 与昇腾 CANN aclnn]],
     new: true)
 
   line((3.425, 4.02), (3.425, 3.60), stroke: 0.8pt + accent, mark: arrow(accent))
 
   unit(draw, (0.30, 2.15), (6.55, 3.58),
-    align(center)[#text(fill: accent)[*第二层 启发式过滤与测速缓存层*] \
+    align(center)[#text(fill: accent)[*启发式过滤与测速缓存层*] \
       #tiny[按对齐约束与工作区上限剪枝，实测选优后驻留缓存 \ 配合二进制持久化编译缓存与多后端插件动态加载]],
     new: true)
 
   line((3.425, 2.15), (3.425, 1.73), stroke: 0.8pt + accent, mark: arrow(accent))
 
   unit(draw, (0.30, 0.32), (6.55, 1.71),
-    align(center)[#text(fill: ink)[*第三层 参数化微内核模板与指令层*] \
+    align(center)[#text(fill: ink)[*参数化微内核模板与指令层*] \
       #tiny[将分块尺寸、精度与尾声融合参数化为微内核实例 \ 典型代表含 CUTLASS 模板库与跨芯片库 FlagGems]],
     bg: white)
 
