@@ -1,27 +1,30 @@
-// 7.3.1 AI 编译器的动机、多层表示与编译基础配图公共样式。
+// 7.3.1 AI 编译器的动机、多层表示与编译基础公共配图样式
 #import "@preview/cetz:0.5.3": canvas, draw
 
-#let accent = rgb("#0B7285")
 #let ink = rgb("#1F2D3A")
-#let warn = rgb("#C92A2A")
-#let grey = rgb("#E9ECEF")
+#let blue_s = rgb("#2563eb")
+#let blue_f = rgb("#dbeafe")
+#let orange_s = rgb("#ea580c")
+#let orange_f = rgb("#ffedd5")
+#let green_s = rgb("#16a34a")
+#let green_f = rgb("#dcfce7")
+#let grey_s = rgb("#475569")
+#let grey_f = rgb("#f8fafc")
+
 #let sans = ("Fira Sans", "Noto Sans CJK SC")
-#let mono = ("JetBrains Mono", "Noto Sans Mono CJK SC")
+#let mono = ("JetBrains Mono", "Fira Mono", "Noto Sans Mono CJK SC")
 
 #let base(body) = {
-  set page(width: auto, height: auto, margin: 4pt, fill: none)
-  set text(font: sans, size: 8.8pt, fill: ink, lang: "zh", region: "cn")
-  show raw: set text(font: mono, size: 6.9pt)
+  set page(width: auto, height: auto, margin: 6pt, fill: white)
+  set text(font: sans, size: 8.5pt, fill: ink, lang: "zh", region: "cn")
+  show raw: set text(font: mono, size: 7.4pt)
   body
 }
 
-#let small(body) = text(size: 7.8pt, body)
-#let tiny(body) = text(size: 7.1pt, body)
+#let small(body) = text(size: 7.6pt, body)
 #let arrow(col) = (end: "stealth", fill: col, scale: 0.72)
 
-#let unit(d, a, b, body, new: false, bg: none, c: none, w: 0.8pt) = {
-  let fill_c = if bg != none { bg } else if new { accent.lighten(90%) } else { white }
-  let stroke_c = if c != none { c } else if new { accent } else { ink }
-  d.rect(a, b, radius: 0.10, fill: fill_c, stroke: w + stroke_c)
+#let box_node(d, a, b, body, fill_c: white, stroke_c: grey_s, w: 0.85pt, r: 0.14) = {
+  d.rect(a, b, radius: r, fill: fill_c, stroke: w + stroke_c)
   d.content(((a.at(0) + b.at(0)) / 2, (a.at(1) + b.at(1)) / 2), anchor: "center", align(center, body))
 }

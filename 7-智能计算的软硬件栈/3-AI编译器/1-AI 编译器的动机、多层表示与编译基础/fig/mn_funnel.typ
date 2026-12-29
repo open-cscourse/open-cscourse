@@ -1,73 +1,70 @@
-// 7.3.1 算子与硬件 M×N 两两手工适配对比 M+N 共享多层中间表示漏斗架构图。
+// 7.3.1 两两手工适配算子库对比共享多层中间表示编译漏斗
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+
+#canvas(length: 0.78cm, {
   import draw: *
-  // 总宽 14.20 cm，左面板 [0, 6.80]，右面板 [7.30, 14.20]
-  rect((0, 0), (6.80, 6.00), radius: 0.12, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(35%))
-  content((3.40, 5.65), anchor: "center", small(text(fill: warn)[*两两手工适配算子库路线（$M times N$ 条路径）*]))
 
-  let left_fe = (
-    (0.20, [PyTorch\ 算子集]),
-    (1.85, [JAX\ 函数图]),
-    (3.50, [TensorFlow\ 静态图]),
-    (5.15, [新兴定制\ 融合算子]),
+  // 左面板：两两手工适配
+  rect((0, 0), (8.4, 7.6), radius: 0.18, fill: grey_f, stroke: 0.85pt + orange_s)
+  content((4.2, 7.1), anchor: "center", text(fill: orange_s, weight: "bold")[两两手工算子库直连（$M times N$ 条路径）])
+
+  let fe_left = (
+    (0.4, [PyTorch\ 算子集]),
+    (3.0, [JAX\ 追踪图]),
+    (5.6, [新兴复合\ 子图]),
   )
-  let left_hw = (
-    (0.20, [图形处理器\ GPU]),
-    (1.85, [张量处理器\ TPU]),
-    (3.50, [达芬奇架构\ NPU]),
-    (5.15, [端侧异构\ SoC]),
+  let hw_left = (
+    (0.4, [GPU\ 算子库]),
+    (3.0, [TPU\ 算子库]),
+    (5.6, [NPU\ 算子库]),
   )
 
-  for (x, lbl) in left_fe {
-    unit(draw, (x, 4.35), (x + 1.45, 5.22), tiny(lbl), bg: white, c: ink, w: 0.7pt)
+  for (x, lbl) in fe_left {
+    box_node(draw, (x, 5.2), (x + 2.4, 6.5), small(lbl), fill_c: white, stroke_c: grey_s)
   }
-  for (x, lbl) in left_hw {
-    unit(draw, (x, 1.18), (x + 1.45, 2.05), tiny(lbl), bg: white, c: ink, w: 0.7pt)
+  for (x, lbl) in hw_left {
+    box_node(draw, (x, 1.8), (x + 2.4, 3.1), small(lbl), fill_c: white, stroke_c: grey_s)
   }
-  for (xf, _) in left_fe {
-    for (xh, _) in left_hw {
-      line((xf + 0.725, 4.35), (xh + 0.725, 2.05), stroke: 0.55pt + warn.lighten(25%), mark: arrow(warn.lighten(25%)))
+  for (xf, _) in fe_left {
+    for (xh, _) in hw_left {
+      line((xf + 1.2, 5.2), (xh + 1.2, 3.1), stroke: 0.65pt + orange_s, mark: arrow(orange_s))
     }
   }
-  unit(draw, (0.20, 0.18), (6.60, 0.96),
-    tiny(text(fill: warn)[每涌现一类新复合算子\ 均须在 $N$ 款硬件上手工补齐核函数库]),
-    bg: warn.lighten(92%), c: warn, w: 0.7pt)
+  box_node(draw, (0.4, 0.35), (8.0, 1.4),
+    small(text(fill: orange_s)[未收录子图退回逐算子启动，反复读写片外 HBM]),
+    fill_c: orange_f, stroke_c: orange_s)
 
-  // 右面板
-  rect((7.30, 0), (14.20, 6.00), radius: 0.12, fill: accent.lighten(96%), stroke: 0.8pt + accent)
-  content((10.75, 5.65), anchor: "center", small(text(fill: accent)[*共享多层中间表示编译路线（$M + N$ 漏斗）*]))
+  // 右面板：共享多层 IR 漏斗
+  rect((9.2, 0), (17.6, 7.6), radius: 0.18, fill: grey_f, stroke: 0.85pt + blue_s)
+  content((13.4, 7.1), anchor: "center", text(fill: blue_s, weight: "bold")[共享多层 IR 编译漏斗（$M + N$ 解耦）])
 
-  let right_fe = (
-    (7.50, [PyTorch\ 图捕获]),
-    (9.15, [JAX\ 追踪图]),
-    (10.80, [静态图与\ 交换格式]),
-    (12.45, [高层领域\ 算子定义]),
+  let fe_right = (
+    (9.6, [PyTorch\ 图捕获]),
+    (12.2, [JAX\ 追踪图]),
+    (14.8, [新兴复合\ 子图]),
   )
-  let right_hw = (
-    (7.50, [GPU 机器码\ 与张量核]),
-    (9.15, [TPU 脉动阵\ 指令流]),
-    (10.80, [NPU 矩阵与\ 搬运流水]),
-    (12.45, [端侧向量与\ 专用指令]),
+  let hw_right = (
+    (9.6, [GPU\ 张量核码]),
+    (12.2, [TPU\ 脉动指令]),
+    (14.8, [NPU\ 立方体码]),
   )
 
-  for (x, lbl) in right_fe {
-    unit(draw, (x, 4.35), (x + 1.48, 5.22), tiny(lbl), bg: white, c: ink, w: 0.7pt)
-    line((x + 0.74, 4.35), (10.75, 3.88), stroke: 0.7pt + accent, mark: arrow(accent))
+  for (x, lbl) in fe_right {
+    box_node(draw, (x, 5.4), (x + 2.4, 6.55), small(lbl), fill_c: white, stroke_c: grey_s)
+    line((x + 1.2, 5.4), (13.4, 4.65), stroke: 0.8pt + blue_s, mark: arrow(blue_s))
   }
 
-  unit(draw, (7.60, 2.52), (13.90, 3.88),
-    align(center)[#small[*共享多层中间表示与优化管线*]\
-      #v(2pt) #tiny[图级改写融合 $->$ 循环分块调度 $->$ 硬件指令映射]],
-    new: true, w: 0.9pt)
+  box_node(draw, (9.8, 3.2), (17.0, 4.65),
+    small(text(fill: blue_s, weight: "bold")[共享多层 IR 与跨算子融合编译遍]),
+    fill_c: blue_f, stroke_c: blue_s, w: 1.0pt)
 
-  for (x, lbl) in right_hw {
-    unit(draw, (x, 1.18), (x + 1.48, 2.05), tiny(lbl), bg: white, c: ink, w: 0.7pt)
-    line((10.75, 2.52), (x + 0.74, 2.05), stroke: 0.7pt + accent, mark: arrow(accent))
+  for (x, lbl) in hw_right {
+    line((13.4, 3.2), (x + 1.2, 2.5), stroke: 0.8pt + green_s, mark: arrow(green_s))
+    box_node(draw, (x, 1.35), (x + 2.4, 2.5), small(lbl), fill_c: green_f, stroke_c: green_s)
   }
 
-  unit(draw, (7.50, 0.18), (13.98, 0.96),
-    tiny(text(fill: accent)[前端算子拆解与后端指令生成彻底解耦\ 新算子自动复用多层共享优化遍]),
-    new: true, w: 0.7pt)
+  box_node(draw, (9.6, 0.35), (17.2, 1.15),
+    small(text(fill: green_s)[前后端解耦复用优化遍，中间激活驻留片上]),
+    fill_c: green_f, stroke_c: green_s)
 })

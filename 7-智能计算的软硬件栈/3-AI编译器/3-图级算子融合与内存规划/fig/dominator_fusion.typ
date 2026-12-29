@@ -1,86 +1,66 @@
-// 7.3.3 多分支有向无环图非法融合致环反例与基于后支配树的合法尾声菱形融合对比图。
+// 7.3.3 多分支有向无环图非法成环死锁反例与基于后支配树的合法菱形尾声融合
 #import "common.typ": *
-#show: base
-#canvas(length: 1cm, {
+#show: page-setup
+
+#canvas(length: 0.78cm, {
   import draw: *
-  let pw = 6.80
-  let gap = 0.60
-  // 总宽度 6.80 * 2 + 0.60 = 14.20 cm
+  let pw = 8.4
+  let gap = 0.7
 
-  // --- 左栏 非法融合产生有向环死锁 ---
+  // (a) 左栏：跨越外部密集核心强行融合导致有向环死锁
   let x0 = 0.0
-  rect((x0, 0.10), (x0 + pw, 6.25), radius: 0.12, fill: warn.lighten(95%), stroke: 0.8pt + warn)
-  content((x0 + pw / 2, 5.92), anchor: "center", small(text(fill: warn)[*（a）跨越不兼容旁路强行融合导致有向环死锁*]))
+  rect((x0, 0.0), (x0 + pw, 8.8), radius: 0.18, fill: orange-bg, stroke: 0.85pt + red-s)
+  content((x0 + pw / 2, 8.28), anchor: "center", text(fill: red-s, weight: "medium")[（a）跨外部算子误融导致商图死锁环])
 
-  // 左侧原图 0(ReLU) -> 1(Conv2d) -> 2(Add) 且 0 -> 2
-  content((x0 + 1.65, 5.42), anchor: "center", tiny[*原多分支子图*])
-  unit(draw, (x0 + 0.35, 4.48), (x0 + 2.85, 5.12),
-    align(center)[#tiny[*0 `ReLU`*（单射类）]], bg: white, c: ink, w: 0.75pt)
-  unit(draw, (x0 + 1.25, 3.08), (x0 + 3.22, 3.88),
-    align(center)[#tiny[*1 `Conv2d`* \ （密集核心类）]], bg: amber.lighten(88%), c: amber, w: 0.8pt)
-  unit(draw, (x0 + 0.35, 1.72), (x0 + 2.85, 2.36),
-    align(center)[#tiny[*2 `Add`*（`ipdom(0)`）]], bg: white, c: ink, w: 0.75pt)
+  // 左侧原分支
+  box-node(draw, (x0 + 0.45, 6.45), (x0 + 3.65, 7.55), [0 `ReLU`（单射）], fill-c: white, stroke-c: grey-s)
+  box-node(draw, (x0 + 1.15, 4.35), (x0 + 4.15, 5.65), [1 `Conv2d` \ #sm[外部密集核心]], fill-c: orange-f, stroke-c: orange-s)
+  box-node(draw, (x0 + 0.45, 2.35), (x0 + 3.65, 3.45), [2 `Add`（汇合点）], fill-c: white, stroke-c: grey-s)
 
-  // 连线 0->1, 1->2, 0->2
-  line((x0 + 2.02, 4.48), (x0 + 2.26, 3.88), stroke: 0.8pt + ink, mark: arrow(ink))
-  line((x0 + 2.26, 3.08), (x0 + 2.02, 2.36), stroke: 0.8pt + ink, mark: arrow(ink))
-  line((x0 + 0.90, 4.48), (x0 + 0.90, 2.36), stroke: 0.8pt + warn, mark: arrow(warn))
-
-  // 中间箭头至商图死锁
-  line((x0 + 3.30, 3.48), (x0 + 3.82, 3.48), stroke: 0.85pt + warn, mark: arrow(warn))
-  content((x0 + 3.56, 3.85), anchor: "center", tiny(text(fill: warn)[误融\ 0与2]))
+  line((x0 + 2.45, 6.45), (x0 + 2.65, 5.65), stroke: 0.85pt + ink, mark: arr(ink))
+  line((x0 + 2.65, 4.35), (x0 + 2.45, 3.45), stroke: 0.85pt + ink, mark: arr(ink))
+  line((x0 + 0.95, 6.45), (x0 + 0.95, 3.45), stroke: 0.9pt + red-s, mark: arr(red-s))
 
   // 右侧死锁商图
-  content((x0 + 5.25, 5.42), anchor: "center", tiny(text(fill: warn)[*错误合并后的依赖环*]))
-  unit(draw, (x0 + 3.92, 3.92), (x0 + 6.56, 4.90),
-    align(center)[#tiny(text(fill: warn)[*错误融合核 `{0, 2}`* \ 既产出 0 又等待 1])],
-    bg: warn.lighten(86%), c: warn, w: 0.85pt)
-  unit(draw, (x0 + 3.92, 1.92), (x0 + 6.56, 2.88),
-    align(center)[#tiny[*独立核 `1 Conv2d`* \ 依赖 0 才能启动]],
-    bg: amber.lighten(88%), c: amber, w: 0.8pt)
+  box-node(draw, (x0 + 4.65, 5.55), (x0 + 7.95, 7.25),
+    text(fill: red-s)[误融核 `{0, 2}` \ #sm[产出 0 又等待 1]], fill-c: red-f, stroke-c: red-s)
+  box-node(draw, (x0 + 4.65, 2.65), (x0 + 7.95, 4.35),
+    [外部核 `1 Conv2d` \ #sm[等待 0 输出]], fill-c: orange-f, stroke-c: orange-s)
 
-  // 双向死锁弧线
-  line((x0 + 4.75, 3.92), (x0 + 4.75, 2.88), stroke: 0.9pt + warn, mark: arrow(warn))
-  content((x0 + 4.65, 3.40), anchor: "east", tiny(text(fill: warn)[输出0]))
-  line((x0 + 5.75, 2.88), (x0 + 5.75, 3.92), stroke: 0.9pt + warn, mark: arrow(warn))
-  content((x0 + 5.85, 3.40), anchor: "west", tiny(text(fill: warn)[输出1]))
+  line((x0 + 5.75, 5.55), (x0 + 5.75, 4.35), stroke: 1.0pt + red-s, mark: arr(red-s))
+  line((x0 + 6.85, 4.35), (x0 + 6.85, 5.55), stroke: 1.0pt + red-s, mark: arr(red-s))
+  content((x0 + 6.30, 4.95), anchor: "center", sm(text(fill: red-s)[死锁]))
 
-  unit(draw, (x0 + 0.24, 0.24), (x0 + pw - 0.24, 1.46),
-    align(center)[#tiny[*后支配树判据拦截原因* \ 路径 `0->1->2` 含密集核心 `1`，无法并入单射组 \ 合法分组保持 `[0]` 独立，仅将尾声 `[1, 2]` 融合]],
-    bg: white, c: warn, w: 0.75pt)
+  box-node(draw, (x0 + 0.45, 0.40), (x0 + pw - 0.45, 1.85),
+    [路径含密集核心 1，拦截跨路合并 \ #sm[合法无环分组保持 `[0]` 与 `[1, 2]`]],
+    fill-c: white, stroke-c: red-s)
 
-  // --- 右栏 基于后支配树的合法菱形尾声融合 ---
+  // (b) 右栏：后支配树全路径兼容下的合法菱形融合
   let x1 = pw + gap
-  rect((x1, 0.10), (x1 + pw, 6.25), radius: 0.12, fill: accent.lighten(95%), stroke: 0.8pt + accent)
-  content((x1 + pw / 2, 5.92), anchor: "center", small(text(fill: accent)[*（b）后支配树全路径兼容下的合法菱形尾声融合*]))
+  rect((x1, 0.0), (x1 + pw, 8.8), radius: 0.18, fill: blue-bg, stroke: 0.85pt + blue-s)
+  content((x1 + pw / 2, 8.28), anchor: "center", text(fill: blue-s, weight: "medium")[（b）后支配树检验放行的合法菱形融合])
 
-  // 单个大融合虚线框包围 0, 1, 2, 3, 4
-  rect((x1 + 0.30, 1.62), (x1 + pw - 0.30, 5.56), radius: 0.12, fill: accent.lighten(87%), stroke: (paint: accent, thickness: 0.95pt, dash: "dashed"))
-  content((x1 + pw / 2, 5.30), anchor: "center", tiny(text(fill: accent)[*单一合法融合核 `{0, 1, 2, 3, 4}`*]))
+  rect((x1 + 0.45, 2.15), (x1 + pw - 0.45, 7.75), radius: 0.16, fill: blue-f,
+    stroke: (paint: blue-s, thickness: 0.95pt, dash: "dashed"))
 
-  unit(draw, (x1 + 1.25, 4.46), (x1 + 5.55, 5.04),
-    align(center)[#tiny[*0 `MatMul`*（唯一密集核心入口）]], bg: white, c: accent, w: 0.8pt)
-  line((x1 + 3.40, 4.46), (x1 + 3.40, 4.10), stroke: 0.8pt + accent, mark: arrow(accent))
+  box-node(draw, (x1 + 1.55, 6.55), (x1 + pw - 1.55, 7.50),
+    [0 `MatMul`（唯一密集入口）], fill-c: white, stroke-c: blue-s)
+  line((x1 + pw / 2, 6.55), (x1 + pw / 2, 6.00), stroke: 0.85pt + blue-s, mark: arr(blue-s))
 
-  unit(draw, (x1 + 1.25, 3.52), (x1 + 5.55, 4.08),
-    align(center)[#tiny[*1 `BiasAdd`*（单射，`ipdom(1)` 为 4）]], bg: white, c: accent, w: 0.8pt)
+  box-node(draw, (x1 + 1.55, 5.05), (x1 + pw - 1.55, 6.00),
+    [1 `BiasAdd`（`ipdom(1) = 4`）], fill-c: white, stroke-c: blue-s)
 
-  // 两条单射分支 2(Mul) 与 3(GELU)
-  unit(draw, (x1 + 0.55, 2.58), (x1 + 3.15, 3.16),
-    align(center)[#tiny[*2 `Mul`*（单射左支）]], bg: white, c: accent, w: 0.75pt)
-  unit(draw, (x1 + 3.65, 2.58), (x1 + 6.25, 3.16),
-    align(center)[#tiny[*3 `GELU`*（单射右支）]], bg: white, c: accent, w: 0.75pt)
+  box-node(draw, (x1 + 0.75, 3.65), (x1 + 3.95, 4.55), [2 `Mul`（单射）], fill-c: white, stroke-c: blue-s)
+  box-node(draw, (x1 + 4.45, 3.65), (x1 + 7.65, 4.55), [3 `GELU`（单射）], fill-c: white, stroke-c: blue-s)
+  line((x1 + 3.2, 5.05), (x1 + 2.35, 4.55), stroke: 0.85pt + blue-s, mark: arr(blue-s))
+  line((x1 + 5.2, 5.05), (x1 + 6.05, 4.55), stroke: 0.85pt + blue-s, mark: arr(blue-s))
 
-  line((x1 + 2.65, 3.52), (x1 + 1.90, 3.16), stroke: 0.8pt + accent, mark: arrow(accent))
-  line((x1 + 4.15, 3.52), (x1 + 4.90, 3.16), stroke: 0.8pt + accent, mark: arrow(accent))
+  box-node(draw, (x1 + 1.55, 2.35), (x1 + pw - 1.55, 3.25),
+    [4 `Add`（直接后支配汇合点）], fill-c: green-f, stroke-c: green-s)
+  line((x1 + 2.35, 3.65), (x1 + 3.2, 3.25), stroke: 0.85pt + blue-s, mark: arr(blue-s))
+  line((x1 + 6.05, 3.65), (x1 + 5.2, 3.25), stroke: 0.85pt + blue-s, mark: arr(blue-s))
 
-  unit(draw, (x1 + 1.15, 1.74), (x1 + 5.65, 2.30),
-    align(center)[#tiny[*4 `Add`*（单射汇合点，直接后支配 1）]], bg: white, c: accent, w: 0.8pt)
-
-  line((x1 + 1.90, 2.58), (x1 + 2.65, 2.30), stroke: 0.8pt + accent, mark: arrow(accent))
-  line((x1 + 4.90, 2.58), (x1 + 4.15, 2.30), stroke: 0.8pt + accent, mark: arrow(accent))
-
-  unit(draw, (x1 + 0.24, 0.24), (x1 + pw - 0.24, 1.46),
-    align(center)[#tiny[*后支配树放行条件全部满足* \ `1` 至汇合点 `4` 的中间节点 `{2, 3}` 均为单射且无旁路 \ 全组仅含入口处 `1` 个密集核心且合并商图严格无环]],
-    bg: white, c: accent, w: 0.75pt)
+  box-node(draw, (x1 + 0.45, 0.40), (x1 + pw - 0.45, 1.85),
+    [中间支路 `{2, 3}` 全单射且无外逃旁路 \ #sm(text(fill: blue-s)[单次融合核 `{0, 1, 2, 3, 4}` 严格无环])],
+    fill-c: white, stroke-c: blue-s)
 })
