@@ -1,30 +1,47 @@
 # 测试方法
 
-## 本节逻辑脉络与核心问题
+## 测试证伪本质与测试金字塔经济学
+<!-- 大纲 测试金字塔与确定性隔离 -->
 
-<!-- 大纲 测试本质与测试金字塔 -->
+![](fig/test_pyramid.svg){width=64%}
 
-![](fig/roadmap.svg){width=74%}
+静态缺陷须依次满足可达、感染、传播与预言显露四步条件方能被测试捕获。以七成微秒级隔离单元测试为基座配合持续回归测试网，可将缺陷拦截在低修复成本的本地编码阶段。
 
-测试在交付上线与芯片流片前主动构造激励与预言以暴露潜伏缺陷。本节依次探讨因果链与测试金字塔、控制流覆盖与依赖隔离、性质收缩与灰盒模糊以及处理器差分验证。
+## 等价类边界探测与测试替身隔离
 
-## 缺陷激活因果链与测试金字塔权衡
+![](fig/boundary_isolation.svg){width=64%}
 
-![](fig/fault_pyramid.svg){width=72%}
+差一错误密集爆发于等价类分界线两侧，边界值分析专门紧贴区间上下界与系统极值取样。依赖注入利用测试桩件提供固定输入并用模拟对象记录外发副作用，根除偶发失效测试。
 
-静态缺陷须依次满足可达、感染、传播与显露四项条件方能被捕获；以七成微秒级单元测试为基座配合持续回归测试，可将缺陷拦截在低修复成本的早期编码阶段。
+## 时钟桩件与模拟对象的确定性单测
 
-## 控制流覆盖率盲区与外部依赖隔离
+::: {.并排 left=55%}
+```python
+def guard_window_traffic(count, max_qps, window_start, clock, alert_sink):
+    """借助注入的时钟桩件与告警模拟对象执行纯确定性的速率阈值守卫。"""
+    elapsed = max(1, clock.now() - window_start)
+    qps = count / elapsed
+    if qps > max_qps:
+        alert_sink.send("OVERLOAD", round(qps, 2))
+        return False
+    return True
+```
 
-<!-- 大纲 控制流覆盖与依赖隔离 -->
+限流守卫函数剥离了操作系统物理墙钟与真实网络套接字耦合，全部通过参数注入的 `clock` 与 `alert_sink` 完成外部交互。
 
-![](fig/cfg_coverage.svg){width=72%}
+测试时注入返回固定时间戳的 `StubClock` 与记录调用列表的 `MockAlertSink`，无需真实休眠即可在微秒级精确断言超限告警载荷。
+:::
 
-省略显式假分支时百分百语句覆盖仍会漏检零窗口除零路径；借助测试桩件注入受控输入、借助模拟对象记录外发副作用，可消除时钟与网络引发的偶发失效。
+## 控制流图与百分百语句覆盖盲区
+<!-- 大纲 控制流覆盖与自动激励生成 -->
 
-## 百分百语句覆盖反例与确定性测试替身
+![](fig/cfg_blindspot.svg){width=64%}
 
-::: {.并排 left=51%}
+省略显式假分支时，单条全真用例即可跑满全部五条显式语句拿到 100% 语句覆盖率。两条虚线隐式假分支均未触达，分支覆盖率仅 50%，导致零窗口除零崩溃从门禁逃逸。
+
+## 批处理配额函数的分支覆盖追踪
+
+::: {.并排 left=55%}
 ```python
 def compute_batch_quota(requests, limit, bonus, win, cov):
     """计算单窗口批处理配额，含隐式假分支与零窗口除零边界缺陷。"""
@@ -40,31 +57,26 @@ def compute_batch_quota(requests, limit, bonus, win, cov):
     return requests // win
 ```
 
-```python
-def guard_window_traffic(count, max_qps, window_start, clock, alert_sink):
-    """借助注入的时钟桩件与告警模拟对象执行纯确定性的速率阈值守卫。"""
-    elapsed = max(1, clock.now() - window_start)
-    qps = count / elapsed
-    if qps > max_qps:
-        alert_sink.send("OVERLOAD", round(qps, 2))
-        return False
-    return True
-```
+常规用例 `(12, 10, True, 4)` 令两个布尔判定均取真并返回正常配额 3，五条显式语句全部执行但假分支全数漏检。
+
+唯有补齐 `win=0` 假分支并按修正条件判定覆盖准则独立翻转每个原子布尔条件，才能当场暴露末尾整除语句的除零异常。
 :::
 
-用例 `(12, 10, True, 4)` 跑满左栏全部语句却仅覆盖一半分支而漏掉 `win=0` 除零；右栏通过注入 `clock` 桩件与 `alert_sink` 模拟对象实现微秒级确定性断言。
+## 覆盖率强度阶梯与变异测试杀死率
 
-## 性质测试反例收缩与灰盒模糊反馈闭环
+![](fig/mcdc_mutation.svg){width=64%}
 
-<!-- 大纲 性质收缩与灰盒模糊 -->
+结构覆盖率仅度量缺陷可达性而不衡量断言显露能力，无断言测试可刷出虚假高覆盖。变异测试自动向源码植入边界与算术变异体，凭测试集报错杀死率定量审计测试预言的真实强度。
 
-![](fig/fuzz_shrinking.svg){width=72%}
+## 性质测试不变量与最小反例自动收缩
 
-性质测试声明全体输入须满足的通用不变量并通过贪心收缩自动提炼极简反例；灰盒模糊测试依托基本块转移边命中位图反馈，将指数级盲猜降维为逐级进化攀登。
+![](fig/property_shrinking.svg){width=64%}
 
-## 往返恒等不变量与游程溢出缺陷检出
+性质测试声明全体合法输入须满足的往返恒等律或守恒不变量，突破手工样例的同源思维盲区。撞出含噪失败样本后，贪心收缩引擎自动折半删减片段并归零数值以提炼极小复现反例。
 
-::: {.并排 left=52%}
+## 往返恒等不变量与游程截断缺陷检出
+
+::: {.并排 left=55%}
 ```python
 def rle_encode_buggy(items):
     """游程编码示意，连续元素超 8 个时静默截断。"""
@@ -82,33 +94,21 @@ def rle_encode_buggy(items):
     return out
 ```
 
-```python
-def rle_decode(pairs):
-    """将游程编码对列表还原为原始序列。"""
-    out = []
-    for count, sym in pairs:
-        out.extend([sym] * count)
-    return out
-```
+短样例测试极易漏掉 `min(run, 8)` 在连续相同符号超过 8 个时漏做跨块拆分的静默截断缺陷。
+
+声明编解码往返恒等性质并接入贪心收缩器后，可从 28 元素含噪随机失败序列自动收敛至 9 个连续 0 的极简复现边界。
 :::
 
-短样例极易漏掉 `min(run, 8)` 跨块截断；声明往返恒等律并配合贪心收缩，可从杂乱长序列自动收敛至 `9` 个连续 `0`。
+## 覆盖率引导灰盒模糊测试边反馈闭环
 
-## 编译插桩边覆盖追踪与灰盒进化模糊
+![](fig/greybox_fuzzing.svg){width=64%}
 
-::: {.并排 left=48%}
+多层协议魔数校验构成指数级概率高墙，令无内部反馈的黑盒盲目随机测试寸步难行。灰盒模糊测试依托编译插桩采集转移边覆盖位图，将解锁新分支的变异样本持续晋升回种子语料库。
+
+## 边哈希插桩与灰盒进化模糊循环
+
+::: {.并排 left=55%}
 ```python
-    def enter(curr_bb, bucket=1):
-        nonlocal prev_bb
-        edges.add(((prev_bb >> 1) ^ curr_bb, bucket))
-        prev_bb = curr_bb
-```
-
-```python
-def coverage_guided_fuzz(seed_bytes, budget, rng):
-    """基于边覆盖位图反馈的灰盒变异模糊测试循环。"""
-    corpus = [bytearray(seed_bytes)]
-    seen_edges = set()
     for step in range(1, budget + 1):
         parent = corpus[-1] if rng.random() < 0.7 else rng.choice(corpus)
         child = bytearray(parent)
@@ -120,48 +120,24 @@ def coverage_guided_fuzz(seed_bytes, budget, rng):
         if not edges.issubset(seen_edges):
             seen_edges.update(edges)
             corpus.append(child)
-    return None, budget, len(seen_edges), ""
 ```
+
+基本块插桩通过移位异或哈希 `(prev_bb >> 1) ^ curr_bb` 打破对称交换律，准确区分双向跳转方向并记录命中计数桶。
+
+进化循环将解锁新转移边的样本晋升入库，从全零种子出发仅用 5218 步均匀单字节变异即穿透五层魔数校验捕获深层溢出。
 :::
 
-转移边哈希 `(prev_bb >> 1) ^ curr_bb` 保留跳转方向并规避碰撞；解锁新边的均匀字节变异样本持续晋升入库，五千余步即穿透五层魔数校验捕获深层溢出。
+## 处理器软硬件协同与提交级差分锁步
+<!-- 大纲 差分测试与处理器协同验证 -->
 
-## 差分测试与处理器提交级协同锁步验证
+![](fig/processor_difftest.svg){width=64%}
 
-<!-- 大纲 差分测试与处理器验证 -->
-
-![](fig/processor_difftest.svg){width=72%}
-
-受约束随机指令流同步驱动串行黄金指令集模拟器与待测五级流水线，在每条指令退休提交点即时核对 `PC`、通用寄存器、CSR 与内存写轨迹，当拍冻结硬件状态偏差。
+复杂随机指令流缺乏简短公式预言，差分测试以串行无冒险的黄金参考模拟器充当在线标尺。受约束随机指令聚焦热点寄存器激发冒险，在每条指令退休提交点当拍核对架构状态。
 
 ## 流水线旁路优先级缺陷与提交锁步核验
 
-::: {.并排 left=47%}
+::: {.并排 left=55%}
 ```python
-    def _read_op(self, rs):
-        if rs == 0:
-            return 0
-        mem_rd, mem_val = self.pipe_mem
-        wb_rd, wb_val = self.pipe_wb
-        if self.bug_mode == "bypass_priority":
-            if wb_rd == rs:
-                return wb_val
-            if mem_rd == rs:
-                return mem_val
-        else:
-            if mem_rd == rs:
-                return mem_val
-            if wb_rd == rs:
-                return wb_val
-        return self.regs[rs]
-```
-
-```python
-def run_difftest(prog, bug_mode=None):
-    """驱动黄金参考模型与流水线待测模型逐条提交锁步比对，失配时立即返回第一现场。"""
-    golden = GoldenISASim(prog)
-    dut = PipelineDUT(prog, bug_mode=bug_mode)
-    fields = ("pc", "wb_rd", "wb_val", "mepc", "mcause", "mem_w")
     for idx in range(len(prog)):
         g_rec = golden.step()
         d_rec = dut.step()
@@ -172,6 +148,8 @@ def run_difftest(prog, bug_mode=None):
             break
     return True, len(prog), "", None, None
 ```
-:::
 
-连续两条指令写同号寄存器时，先匹配 `WB` 再匹配 `MEM` 会误取两拍前陈旧值；`run_difftest` 在退休当拍即时捕获目的寄存器写回值与精确异常写使能偏差。
+连续两拍改写同号热点寄存器时，旁路多路器若先匹配写回级再匹配访存级会误取两拍前的陈旧结果。
+
+锁步引擎在每条指令退休当拍逐项比对六元组状态，即时冻结目的寄存器写回值失配与除零精确异常写使能违例的第一现场。
+:::

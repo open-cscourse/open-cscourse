@@ -1,56 +1,43 @@
-// 多源文件构建有向无环图与局部修改增量重编传播路径示意图。
+// 构建有向无环图拓扑排序与增量重编脏传播剪枝
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  let W = 14.2
 
-  // 左侧 构建 DAG 增量传播演示区
-  rect((0, 0.62), (9.45, 5.95), radius: 0.12, stroke: 0.85pt + accent, fill: accent.lighten(96%))
-  content((4.72, 5.65), anchor: "center", text(fill: accent)[*构建有向无环图（Build DAG）与仅修改 `ops.c` 时的增量传播*])
+  // 左侧 构建有向无环图与脏传播剪枝
+  rect((0.0, 0.25), (10.7, 5.95), radius: 0.14, stroke: 0.85pt + accent, fill: accent.lighten(96%))
+  content((5.35, 5.58), anchor: "center", small(text(fill: accent)[*构建有向无环图与仅修改 `ops.c` 时的脏传播剪枝*]))
 
-  // 第一列 头文件与源文件
-  unit(draw, (0.22, 4.42), (2.48, 5.22), tiny[*`tensor.h`*\ 公共声明（未改）], bg: white, c: ink, w: 0.75pt)
-  unit(draw, (0.22, 3.26), (2.48, 4.06), tiny[*`tensor.c`*\ 存储实现（未改）], bg: white, c: ink, w: 0.75pt)
-  unit(draw, (0.22, 2.10), (2.48, 2.90), tiny[*`ops.c`*\ 算子实现（已修改）], bg: warn.lighten(88%), c: warn, w: 0.9pt)
-  unit(draw, (0.22, 0.94), (2.48, 1.74), tiny[*`main.c`*\ 入口程序（未改）], bg: white, c: ink, w: 0.75pt)
+  unit(draw, (0.3, 4.15), (3.1, 5.10), tiny[*`tensor.h`*\ 公共头文件], bg: white, c: ink)
+  unit(draw, (0.3, 2.90), (3.1, 3.85), tiny[*`tensor.c`*\ 未修改], bg: white, c: ink)
+  unit(draw, (0.3, 1.65), (3.1, 2.60), tiny[*`ops.c`*\ 已修改源码], bg: bad.lighten(88%), c: bad, w: 0.95pt)
+  unit(draw, (0.3, 0.45), (3.1, 1.40), tiny[*`main.c`*\ 未修改], bg: white, c: ink)
 
-  // 第二列 目标文件 .o
-  unit(draw, (3.48, 3.85), (6.12, 4.75), tiny[*`tensor.o`*\ 输入未变 命中跳过], bg: okc.lighten(90%), c: okc, w: 0.8pt)
-  unit(draw, (3.48, 2.38), (6.12, 3.28), tiny[*`ops.o`*\ 依赖失效 增量重编], bg: warn.lighten(88%), c: warn, w: 0.9pt)
-  unit(draw, (3.48, 0.94), (6.12, 1.84), tiny[*`main.o`*\ 输入未变 命中跳过], bg: okc.lighten(90%), c: okc, w: 0.8pt)
+  unit(draw, (4.2, 3.65), (7.1, 4.75), tiny[*`tensor.o`*\ 摘要命中跳过], bg: okc.lighten(90%), c: okc)
+  unit(draw, (4.2, 2.05), (7.1, 3.15), tiny[*`ops.o`*\ 脏节点重编], bg: bad.lighten(88%), c: bad, w: 0.95pt)
+  unit(draw, (4.2, 0.45), (7.1, 1.55), tiny[*`main.o`*\ 摘要命中跳过], bg: okc.lighten(90%), c: okc)
 
-  // 第三列 最终链接产物
-  unit(draw, (7.02, 2.28), (9.22, 3.38), tiny[*`runner`*\ 可执行文件\ 触发增量重链], bg: warn.lighten(88%), c: warn, w: 0.9pt)
+  unit(draw, (8.1, 1.95), (10.4, 3.25), tiny[*`runner`*\ 增量重链], bg: bad.lighten(88%), c: bad, w: 0.95pt)
 
-  // 头文件依赖边
-  line((2.48, 4.82), (3.48, 4.45), stroke: (paint: ink, thickness: 0.7pt, dash: "dashed"), mark: arrow(ink))
-  line((2.48, 4.72), (3.48, 3.05), stroke: (paint: ink, thickness: 0.7pt, dash: "dashed"), mark: arrow(ink))
-  line((2.48, 4.62), (3.48, 1.60), stroke: (paint: ink, thickness: 0.7pt, dash: "dashed"), mark: arrow(ink))
+  line((3.1, 4.62), (4.2, 4.35), stroke: (paint: ink, thickness: 0.7pt, dash: "dashed"), mark: arrow(ink))
+  line((3.1, 4.52), (4.2, 2.85), stroke: (paint: ink, thickness: 0.7pt, dash: "dashed"), mark: arrow(ink))
+  line((3.1, 4.42), (4.2, 1.25), stroke: (paint: ink, thickness: 0.7pt, dash: "dashed"), mark: arrow(ink))
 
-  // 源文件编译边
-  line((2.48, 3.66), (3.48, 4.18), stroke: 0.75pt + okc, mark: arrow(okc))
-  line((2.48, 2.50), (3.48, 2.83), stroke: 1.05pt + warn, mark: arrow(warn))
-  line((2.48, 1.34), (3.48, 1.34), stroke: 0.75pt + okc, mark: arrow(okc))
+  line((3.1, 3.38), (4.2, 4.05), stroke: 0.8pt + okc, mark: arrow(okc))
+  line((3.1, 2.12), (4.2, 2.55), stroke: 1.05pt + bad, mark: arrow(bad))
+  line((3.1, 0.92), (4.2, 0.95), stroke: 0.8pt + okc, mark: arrow(okc))
 
-  // 链接边
-  line((6.12, 4.30), (7.02, 3.08), stroke: 0.75pt + okc, mark: arrow(okc))
-  line((6.12, 2.83), (7.02, 2.83), stroke: 1.05pt + warn, mark: arrow(warn))
-  line((6.12, 1.39), (7.02, 2.58), stroke: 0.75pt + okc, mark: arrow(okc))
+  line((7.1, 4.20), (8.1, 2.90), stroke: 0.8pt + okc, mark: arrow(okc))
+  line((7.1, 2.60), (8.1, 2.60), stroke: 1.05pt + bad, mark: arrow(bad))
+  line((7.1, 1.00), (8.1, 2.30), stroke: 0.8pt + okc, mark: arrow(okc))
 
-  // 右侧 两种增量判定机制演进对比
-  let rx = 9.72
-  rect((rx, 0.62), (W, 5.95), radius: 0.12, stroke: 0.85pt + ink, fill: grey.lighten(40%))
-  content((rx + 2.24, 5.65), anchor: "center", text(fill: ink)[*两代增量判定机制对比*])
+  // 右侧 时间戳与动作哈希两代判据
+  rect((11.1, 0.25), (16.6, 5.95), radius: 0.14, stroke: 0.85pt + ink, fill: grey.lighten(45%))
+  content((13.85, 5.58), anchor: "center", small(text(fill: ink)[*增量过期判定演进*]))
 
-  unit(draw, (rx + 0.24, 3.35), (W - 0.24, 5.28),
-    tiny[*时间戳比对（经典 Make）*\ 依赖 `mtime` 晚于目标则重编\ 配 `-MMD` 自动追踪头文件\ 切分支改时间戳易触发假重编\ 仅改编译宏开关易发生漏重编],
-    bg: white, c: ink, w: 0.75pt)
+  unit(draw, (11.4, 3.15), (16.3, 5.05),
+    tiny[*时间戳 `mtime`（Make）*\ 配 `-MMD` 扫描头文件\ 切分支易虚假重编\ 仅改编译宏易漏编], bg: white, c: ink)
 
-  unit(draw, (rx + 0.24, 0.94), (W - 0.24, 3.05),
-    tiny[*动作内容哈希（Bazel / 缓存）*\ 命令参数与输入内容同算摘要\ 切回旧分支直接命中历史缓存\ 支持跨开发机与容器远程共享],
-    new: true, w: 0.85pt)
-
-  content((W / 2, 0.22), anchor: "center",
-    small[调度器按拓扑序自底向上遍历依赖图，互不依赖的就绪编译节点可分发至多核并行执行，未波及子图零开销跳过])
+  unit(draw, (11.4, 0.65), (16.3, 2.75),
+    tiny[*动作内容哈希（Bazel）*\ 命令参数与输入同算摘要\ 切回旧分支直接命中\ 支持跨机共享远程缓存], new: true)
 })

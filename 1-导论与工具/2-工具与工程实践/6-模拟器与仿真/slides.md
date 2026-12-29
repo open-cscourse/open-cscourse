@@ -1,33 +1,23 @@
 # 模拟器与仿真
 
-## 本节逻辑脉络与核心工程矛盾
+## 跨六个数量级的速度精度谱系与研发左移
 
-<!-- 大纲 研发刚需与速度精度谱系 -->
+<!-- 大纲 速度精度谱系与功能解释 -->
 
-![](fig/roadmap.svg){width=74%}
+![](fig/sim_spectrum.svg){width=64%}
 
-围绕无真实硅片或无物理探针时的软硬协同需求，本节依次剖析速度精度谱系、指令集解释器、动态二进制翻译与全平台采样仿真。
+未流片芯片依赖软件模型实现系统软件研发左移、零侵入白盒观测与故障确定性重放。从每秒十亿指令的动态二进制翻译到千赫兹级门级仿真，时序保真度与吞吐横跨六个数量级。
 
-## 研发左移价值与跨数量级速度精度谱系
+## 指令集解释器的状态容器与取指译码循环
 
-![](fig/sim_spectrum.svg){width=74%}
+![](fig/isa_interpreter.svg){width=64%}
 
-软件模型支撑流片前软件左移、零侵入探针观测与确定性重放；从每秒数亿指令的功能模拟到千赫兹门级仿真横跨六个速度数量级。
+功能解释器维护程序计数器、捍卫 `x0` 恒零不变量的寄存器堆与稀疏分页内存字典。主循环先读低 16 位判别 2 字节压缩指令或 4 字节标准指令，再经补码扩展与跳表分派更新状态。
 
-## 逐条取指译码循环与动态二进制翻译对比
+## 稀疏分页内存按需建页与外设区间回调
 
-<!-- 大纲 指令集功能模拟器的实现 -->
-
-![](fig/isa_dbt_pipeline.svg){width=74%}
-
-逐条解释器在热点循环反复执行位域译码与间接分支；动态二进制翻译将基本块编译入代码缓存，借块链接直跳消除调度往返。
-
-## 稀疏分页内存外设回调与双模系统调用
-
-::: {.并排 left=48%}
+::: {.并排 left=55%}
 ```python
-    def store_u32(self, addr, val32):
-        """写入 32 位小端序字，命中外设区间走 MMIO 回调，普通内存按需建页。"""
         handler, rel = self._find_mmio(addr)
         if handler is not None:
             handler("W", rel, val32 & 0xFFFFFFFF)
@@ -36,51 +26,52 @@
         self.store_u16(addr + 2, (val32 >> 16) & 0xFFFF)
 ```
 
+- 按 4 KiB 页号建字典，首次写入才分配字节页
+- 4 GiB 空间运行求和负载仅占 1 个物理内存页
+- 高地址窗口绑定 MMIO 回调，统一承接主存外设
+:::
+
+按需建页避免了大地址空间初始化时的宿主机内存耗尽问题。同一访存入口在命中外设物理窗口时直接分流至设备状态机回调。
+
+## 用户态系统调用转发对比全系统硬件虚拟化
+
+![](fig/syscall_vs_fullsys.svg){width=64%}
+
+用户态模拟器不装载目标内核，捕获环境调用后将服务号与参数转换为宿主机系统调用。全系统模拟器则补齐虚拟内存管理与软快表、外设回调及虚拟中断控制器以完整引导目标内核。
+
+## 环境调用指令在双模式下的特权边界分流
+
+::: {.并排 left=55%}
 ```python
-    def handle_ecall(self, inst_len):
-        """处理 ecall 指令，用户态模式直接代理服务，全系统模式陷入 mtvec 特权入口。"""
         if self.full_system:
             self.mepc = self.pc
             self.priv = "M"
             self.pc = self.mtvec
             return
-        sysno, arg0 = self.regs[17], self.regs[10]  # a7=x17, a0=x10
+        sysno, arg0 = self.regs[17], self.regs[10]
         if sysno == 1:
             self.out_stream.append(sign_extend(arg0, 32))
-        elif sysno == 93:
-            self.halted = True
-        self.pc += inst_len
 ```
+
+- 用户态提取 `a7` 与 `a0`，由宿主进程代办服务
+- 全系统保存 `pc` 至 `mepc`，特权级升至机器态
+- 随后跳往 `mtvec` 入口，交由目标机内核接管
 :::
 
-按 `4 KiB` 懒分配稀疏字典兼顾大地址空间与 `MMIO` 外设钩子；`ecall` 按模式分流至宿主机代理服务或 `mtvec` 特权内核入口。
+同一条 `ecall` 指令划清了跨架构单进程代理与裸机特权级虚拟化的边界。在全系统模式下，异常陷入精准将控制流移交至内核入口 `0x8000`。
 
-## 基本块一次性翻译与按页写失效一致性
+## 动态二进制翻译缓存与基本块链接机制
 
-<!-- 大纲 全系统模拟与即时编译 -->
+<!-- 大纲 动态二进制翻译提速机制 -->
 
-::: {.并排 left=52%}
+![](fig/dbt_chaining.svg){width=64%}
+
+逐条解释器受制于热点循环内的重复位域拆解与集中跳表引发的宿主机间接分支预测失误。动态二进制翻译以基本块为单位编译为宿主原生码，并借块链接原地修补跳转以绕开顶层调度循环。
+
+## 基本块一次性编译与代码页写保护失效
+
+::: {.并排 left=55%}
 ```python
-    def translate_block(self, start_pc):
-        """从单入口扫描至分支或系统调用，一次性译码构建基本块并填入代码缓存。"""
-        cur_pc = start_pc
-        body_ops = []
-        while True:
-            dec = decode_one(self.sim.mem, cur_pc)
-            self.sim.decode_count += 1
-            tag, length = dec[0], dec[1]
-            self.page_to_pcs.setdefault(cur_pc >> PAGE_SHIFT, set()).add(start_pc)
-            cur_pc += length
-            if tag in ("BNE", "ECALL"):
-                tb = TranslationBlock(start_pc, cur_pc, body_ops, dec)
-                self.code_cache[start_pc] = tb
-                return tb
-            body_ops.append(dec)
-```
-
-```python
-    def invalidate_page(self, page_no):
-        """目标代码页发生内存写入时，清空关联翻译块并解除块链接指针以保证一致性。"""
         stale_pcs = self.page_to_pcs.pop(page_no, None)
         if not stale_pcs:
             return
@@ -89,75 +80,39 @@
         for tb in self.code_cache.values():
             if tb.next_taken and tb.next_taken.start_pc in stale_pcs:
                 tb.next_taken = None
-            if tb.next_fall and tb.next_fall.start_pc in stale_pcs:
-                tb.next_fall = None
 ```
+
+- 169 条动态指令仅在冷遇基本块时译码 17 次
+- 顶层查找仅 4 次，38 次回边经块链接直跳
+- 自修改写入时触发钩子按页清空陈旧翻译块
 :::
 
-`169` 条动态指令仅首次冷遇译码 `17` 次并借块链接直跳 `38` 次；自修改代码写入代码页时触发钩子按页失效陈旧翻译块。
+基本块翻译与块链接将循环体内的重复译码和调度查找开销摊销了近九成。配合按页内存写钩子，目标程序动态覆写代码段时仍能严格维持语义一致性。
 
-## 异构片上系统离散事件驱动全平台仿真
+## 离线踪迹回放对比在线执行驱动微架构模拟
 
-<!-- 大纲 全平台仿真与采样评估 -->
+<!-- 大纲 离散事件与统计采样仿真 -->
 
-![](fig/gvsoc_des.svg){width=74%}
+![](fig/trace_vs_exec.svg){width=64%}
 
-GVSoC 以最小堆优先队列调度计算簇、异步 `DMA` 与共享互连事件，零开销跳过空闲拍，兼顾数十 `MIPS` 高速与周期近似精度。
+离线踪迹驱动模拟将静态指令与访存序列单向送入评估器，缺失分支错误路径缓存污染与多核抢锁次序反馈。执行驱动模拟使功能执行与乱序流水线、缓存一致性协议在线闭环联动以保证微架构保真度。
 
-## 最小堆事件跳跃调度与共享总线排队
+## 离散事件仿真最小堆跳跃推进虚拟时间戳
 
-::: {.并排 left=46%}
+![](fig/gvsoc_des.svg){width=64%}
+
+异构片上系统仿真器 GVSoC 利用最小堆优先队列按时间戳升序弹出状态跃迁事件，零开销跳过全部空闲时钟拍。在 38 拍三方并发场景中，引擎仅处理 4 个离散事件便精确算出计算搬运重叠与 22 拍总线排队停顿。
+
+## 百亿指令负载的基本块向量聚类与采样流程
+
+![](fig/simpoint_sampling.svg){width=64%}
+
+针对百亿指令负载在详细周期模型上的耗时瓶颈，SimPoint 依据阶段性行为提取基本块向量聚类选出少数代表点。仿真时从磁盘恢复架构检查点省去前序空跑，经微结构预热后按簇权重加权合成全局每指令周期数。
+
+## 检查点微结构预热窗口消除冷缓存采样失真
+
+::: {.并排 left=55%}
 ```python
-    def schedule(self, delay, callback):
-        """向优先队列投递未来时刻 now + delay 触发的状态跃迁事件。"""
-        self._seq += 1
-        heapq.heappush(self._queue, (self.now + delay, self._seq, callback))
-
-    def run_until_idle(self):
-        """按时间戳单调弹出事件并直接跳至事件时刻，零开销跳过中间空闲周期。"""
-        while self._queue:
-            ts, _, callback = heapq.heappop(self._queue)
-            self.now = ts
-            self.events_processed += 1
-            callback()
-        return self.now
-```
-
-```python
-    def request_bus_transfer(self, tag, bytes_len, bw_bytes_per_cyc, on_done):
-        """模拟共享片上互连总线仲裁与带宽耗时，若总线繁忙则自动顺延排队。"""
-        xfer_cycles = math.ceil(bytes_len / bw_bytes_per_cyc)
-        start_at = max(self.now, self.bus_free_at)
-        stall = start_at - self.now
-        finish_at = start_at + xfer_cycles
-        self.bus_free_at = finish_at
-
-        def _complete():
-            self.trace.append((self.now, tag, stall))
-            if on_done is not None:
-                on_done()
-
-        self.schedule(finish_at - self.now, _complete)
-```
-:::
-
-引擎仅弹出 `4` 个离散事件便推进完 `38` 拍并发流程，精准算出主控核访存因后台 `DMA` 占线而顺延排队 `22` 拍。
-
-## 阶段性基本块向量采样与检查点预热评估
-
-![](fig/simpoint_sampling.svg){width=74%}
-
-针对百亿指令负载，SimPoint 按基本块向量聚类挑选代表切片，从架构检查点恢复并经微结构预热后加权还原整体每指令周期数。
-
-## 检查点微结构预热消除冷缓存采样失真
-
-::: {.并排 left=54%}
-```python
-def measure_window_cpi(addrs, num_sets=16, warmup=0, measure=32, base_cyc=1, miss_pen=20):
-    """从冷缓存状态出发先执行 warmup 步预热，再统计 measure 步测量窗口内的实测 CPI。"""
-    cache_tags = [-1] * num_sets
-    cycles = 0
-    measured = 0
     for idx, addr in enumerate(addrs[: warmup + measure]):
         line = addr >> 6
         s_idx, tag = line % num_sets, line // num_sets
@@ -166,19 +121,11 @@ def measure_window_cpi(addrs, num_sets=16, warmup=0, measure=32, base_cyc=1, mis
         step_cyc = base_cyc if hit else (base_cyc + miss_pen)
         if idx >= warmup:
             cycles += step_cyc
-            measured += 1
-    return cycles / max(1, measured)
 ```
 
-```python
-def estimate_sampled_cpi(rep_slices, num_sets=16, warmup=32, measure=32):
-    """对聚类选出的代表性切片分别预热并测量 CPI，按阶段权重 w_k 加权还原全程序 CPI。"""
-    est = 0.0
-    for weight, slice_addrs in rep_slices:
-        cpi_k = measure_window_cpi(slice_addrs, num_sets=num_sets, warmup=warmup, measure=measure)
-        est += weight * cpi_k
-    return round(est, 4)
-```
+- 检查点不含缓存标签与分支历史，初始为冷态
+- 无预热直接采样测得 CPI 为 9.750，偏差 59.2%
+- 垫入 16 步预热后仅测 5% 步数，误差降至 2.0%
 :::
 
-跳过预热直接从冷检查点采样导致估算误差高达 $59.2\%$；垫入 `16` 步预热窗口填热缓存后，仅测 $5\%$ 步数便将误差压至 $2.0\%$。
+微结构预热窗口消除了检查点冷启动强制缺失带来的采样偏置。工程评估中还须警惕孤立比较单指标、只测启动初始化期以及将自旋锁空转误计入有效吞吐三类陷阱。
