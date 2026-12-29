@@ -1,21 +1,21 @@
 # RTL 设计与仿真调试
 
-## 本节逻辑脉络与核心问题
+## 同步寄存器传输级范式与扩展指针队列
+<!-- 大纲 可综合编码与跨域部件 -->
 
-<!-- 大纲 可综合编码与通用部件 -->
+![](fig/sync_rtl_paradigm.svg){width=64%}
 
-![](fig/roadmap.svg){width=73%}
+全片状态统一由边沿触发器在有效时钟沿并发锁存，相邻触发器之间仅由无反馈环路的纯组合逻辑云连接。参数化同步队列将读写指针各扩展一位最高有效位记录环形折返奇偶，实现零物理槽位浪费的满空判定。
 
-跨越软件文本与硬件电路鸿沟，依次探讨可综合编码与跨域部件、工艺单元包装与软硬核集成、仿真事件队列与编译引擎及门级后仿真。
+## 意外透明锁存器、三段式状态机与复位同步
 
-## 可综合编码铁律与格雷码异步队列
+![](fig/latch_and_fsm.svg){width=64%}
 
-![](fig/rtl_cdc_fifo.svg){width=69%}
+组合块 `always_comb` 首行赋全分支默认值可根除透传毛刺的意外电平锁存器，时序块 `always_ff` 统一采用非阻塞赋值。三段式状态机将次态输出提前打拍滤除译码毛刺，异步复位同步释放链避免撤除边沿触发恢复违例。
 
-组合块用 `=` 配全分支默认值防意外锁存器，时序块用 `<=` 防竞态；复位同步释放防恢复违例，格雷码单比特翻转根除跨时钟域撕裂。
+## 扩展最高位折返指针的同步队列步进
 
-## 扩展指针同步队列满空判定
-
+::: {.并排 left=55%}
 ```python
     def is_empty(self):
         return self.wptr == self.rptr
@@ -28,18 +28,20 @@
         push_ready = not self.is_full()
         pop_valid = not self.is_empty()
         pop_data = self.mem[self.rptr & (self.depth - 1)] if pop_valid else None
-        if push_valid and push_ready:
-            self.mem[self.wptr & (self.depth - 1)] = push_data
-            self.wptr = (self.wptr + 1) & self.mask
-        if pop_valid and pop_ready:
-            self.rptr = (self.rptr + 1) & self.mask
-        return push_ready, pop_valid, pop_data
 ```
 
-读写指针各扩展一位最高有效位充当折返标志，全位相等判空、低位相等且最高位相反判满，零槽位浪费衔接双向有效就绪弹性流控。
+对深度为 $2^n$ 的环形缓冲器，读写指针 `wptr` 与 `rptr` 均扩展为 $(n + 1)$ 位，低 $n$ 位寻址物理存储槽位。全位相等代表同圈追平为空，低位相等而最高位相反代表写指针整整多绕一圈为满。
+:::
 
-## 跨时钟域二进制撕裂与格雷码防伪值
+## 跨时钟域双触发器同步链与格雷码异步队列
 
+![](fig/cdc_gray_fifo.svg){width=64%}
+
+异频时钟采样不可避免撞入建立保持禁区诱发亚稳态，接收域须部署两级紧邻触发器留出一整拍衰减窗口且源端严禁组合逻辑直驱。跨时钟域异步队列将读写指针转换为单步仅单比特翻转的格雷码后再同步比对。
+
+## 二进制采样撕裂对比格雷码单比特翻转
+
+::: {.并排 left=55%}
 ```python
     def scan_transitions(seq):
         max_flips, multi_bit_steps, phantom_states = 0, 0, 0
@@ -54,26 +56,25 @@
         return max_flips, multi_bit_steps, phantom_states
 ```
 
-`4` 位二进制指针循环递增有 `8` 步多位同翻，累计暴露 `48` 个亚稳态撕裂伪值；格雷码每次仅单比特跳变，将撕裂伪值彻底清零。
+4 位二进制指针在 16 步循环递增中有 8 步发生多位同翻，全周期累计暴露 48 个亚稳态撕裂伪状态。改用异或变换生成的格雷码后单步最大翻转恒为 1 位，亚稳态仅落回旧值或新值，撕裂伪值彻底归零。
+:::
 
-## 标准门控时钟、存储包装与软硬核集成
+## 标准门控时钟、存储包装与软硬核总线集成
+<!-- 大纲 工艺封装与仿真引擎 -->
 
-<!-- 大纲 工艺封装与软硬核集成 -->
+![](fig/icg_sram_ip.svg){width=64%}
 
-![](fig/icg_sram_ip.svg){width=69%}
+严禁手写普通与门拼凑门控时钟，须通过 `icg_wrapper` 调用内置低电平透明锁存器的代工厂标准单元屏蔽高电平使能毛刺。大容量存储经 `sram_wrapper` 隔离行为数组与 6T 硬宏，软硬核模块统一挂接 AXI4 与 APB 标准总线。
 
-严禁手写与门拼凑门控时钟，须调含低电平锁存器的标准 `ICG` 滤除毛刺；`SRAM` 包装层平滑切换行为数组与硬宏，经标准总线集成软硬核。
+## SystemVerilog 分层事件队列消除赋值竞态
 
-## 分层事件调度队列与编译型仿真加速
+![](fig/stratified_queue_nba.svg){width=64%}
 
-<!-- 大纲 仿真队列与编译型引擎 -->
+仿真内核将同一离散时刻切分为主动事件区、非主动区、非阻塞赋值更新区与延后采样区按序排空。非阻塞赋值 `<=` 先在主动区读取沿前旧态求值，待进入 NBA 区再批量写回寄存器，使结果完全独立于进程调度次序。
 
-![](fig/sim_event_verilator.svg){width=69%}
+## 阻塞赋值穿透竞态与非阻塞批量更新
 
-分层事件队列隔离主动求值与非阻塞写回；四值事件驱动引擎精于追踪未知态与门延迟，Verilator 静态拓扑排序直译 C++ 提速百倍。
-
-## 分层事件队列消除非阻塞赋值竞态
-
+::: {.并排 left=55%}
 ```python
 def simulate_event_queue_race(q_init, d_in, reverse_order=False):
     """模拟同一时钟上升沿下阻塞赋值（Active 区立即覆写）与非阻塞赋值（NBA 区统一提交）的行为差异。"""
@@ -84,48 +85,26 @@ def simulate_event_queue_race(q_init, d_in, reverse_order=False):
     return tuple(q_b), (nba[0], nba[1], nba[2])
 ```
 
-三级移位器误用阻塞赋值时，正向调度单拍穿透成 `(99, 99, 99)` 而逆向为 `(99, 10, 20)`；非阻塞赋值经 `NBA` 提交恒得 `(99, 10, 20)`。
+三级移位器初态为 `(10, 20, 30)` 且输入 99 时，时序块误用阻塞赋值会导致正向调度单拍穿透成 `(99, 99, 99)` 而逆向调度为 `(99, 10, 20)`。规范改用非阻塞赋值后，正逆任意调度顺序均恒定输出硬件真实移位结果 `(99, 10, 20)`。
+:::
 
-## 协同接口、虚拟板卡与门级网表后仿真
+## 四值事件驱动引擎对比二值静态拓扑编译
 
-<!-- 大纲 协同调测与网表后仿真 -->
+![](fig/event_vs_verilator.svg){width=64%}
 
-![](fig/dpi_lint_gls.svg){width=69%}
+四值事件驱动仿真器维护全局动态时间轮追踪 0、1、X、Z 与皮秒级门延迟，适合高精度网表验证但指针跳转开销较大。Verilator 折叠为二值整数并在编译期对组合无环图做静态拓扑排序直译 C++，吞吐提速百倍达兆赫兹级。
 
-经 `DPI-C` 实时对接指令集差分测试与 `NVBoard` 虚拟外设板卡；结合静态检查、零延时门级仿真与 `SDF` 反标后仿真筑牢流片签核防线。
+## 跨语言协同调测与门级网表流片签核阶梯
+<!-- 大纲 协同调测与网表签核 -->
 
-## 结构化跨时钟域静态规则检查
+![](fig/dpi_lint_gls.svg){width=64%}
 
+借助 DPI-C 接口与 C++ 顶层封装，处理器仿真核可按退休指令同步对接参考模型差分测试并驱动虚拟外设窗口。流片签核须依次通过静态跨时钟域检查、零延时门级网表仿真与反标 SDF 寄生延迟的带时序后仿真。
+
+## 静态跨时钟域检查与门级未知态传播
+
+::: {.并排 left=55%}
 ```python
-def static_cdc_lint_check(crossings):
-    """对跨时钟域路径执行结构化 CDC 静态规则检查，拦截缺同步器、同步前组合毛刺与多比特二进制直连。"""
-    violations = []
-    for name, src_clk, dst_clk, width, has_2ff, src_is_reg, encoding in crossings:
-        if src_clk == dst_clk:
-            continue
-        if not has_2ff and encoding != "handshake":
-            violations.append((name, "MISSING_SYNC"))
-            continue
-        if has_2ff and not src_is_reg:
-            violations.append((name, "COMB_GLITCH_BEFORE_SYNC"))
-        if width > 1 and encoding == "binary":
-            violations.append((name, "MULTIBIT_BINARY_TEARING"))
-    return violations
-```
-
-无需动态激励即可在网表拓扑上毫秒级穷举异频路径，精准拦截漏装双触发器、同步器前混入组合毛刺逻辑及多比特二进制直接打拍。
-
-## 四值逻辑未知态乐观性与门级多路传播
-
-```python
-def logic4_and(a, b):
-    if a == "0" or b == "0":
-        return "0"
-    if a == "1" and b == "1":
-        return "1"
-    return "X"
-
-
 def eval_x_optimism_rtl_vs_gate(sel, a, b):
     """对比四值逻辑下 RTL 条件分支（X 态乐观走假分支）与二选一门级多路器网表的输出差异。"""
     rtl_if_out = a if sel == "1" else b
@@ -134,4 +113,17 @@ def eval_x_optimism_rtl_vs_gate(sel, a, b):
     return rtl_if_out, gate_mux_out, consensus_mux_out
 ```
 
-当 `sel` 未复位处于 `'X'` 且输入相异时，RTL `if` 乐观走假分支输出 `'0'` 掩盖故障，零延时门级网表严格传播 `'X'` 暴露漏复位源头。
+结构化静态检查无需激励即可毫秒级穷举拦截漏同步器、同步前组合毛刺与多比特二进制直连。当选择线 `sel` 未复位处于未知态 X 且两输入相异时，RTL 条件分支乐观走假分支掩盖故障，零延时门级多路器严格传播 X 暴露漏复位源头。
+:::
+
+## 芯片全周期五类验证与调测平台定位
+
+| 验证与调测平台 | 建模精度 | 典型吞吐率 | 核心工程阶段 |
+|---|---|---|---|
+| 二值周期编译仿真（Verilator） | 二值周期精确 | 100 kHz 至 5 MHz | 微结构迭代、差分测试与虚拟板卡 |
+| 四值事件驱动仿真（VCS / Xcelium） | 四值行为时序 | 1 kHz 至 100 kHz | 总线验证平台、硬核联调与覆盖率 |
+| FPGA 硬件原型（第 3.6.3 节） | 真实硅片周期 | 10 MHz 至 100 MHz | 操作系统全栈实测与外部高速接口 |
+| 零延时门级仿真（Zero-Delay GLS） | 四值标准单元 | 100 Hz 至 5 kHz | 破除未知态乐观盲区与电源域隔离 |
+| 反标 SDF 后仿真（Timing GLS） | 四值加寄生延迟 | 1 Hz 至 100 Hz | 终审上电切频序列与时序例外约束 |
+
+前端微结构日常迭代依托二值周期编译仿真与差分测试获取高吞吐与全信号可见性，流片签核终审依托零延时与反标延迟门级网表仿真兜底物理可靠性。

@@ -1,22 +1,21 @@
 # 功能验证与 FPGA 原型
 
-## 本节逻辑脉络与核心工程追问
+## 芯片验证的速度与可见性谱系
+<!-- 大纲 受约束随机与覆盖率闭环 -->
 
-<!-- 大纲 覆盖率与测试平台 -->
+![](fig/verif_spectrum.svg){width=64%}
 
-![](fig/roadmap.svg){width=74%}
+前端验证耗费超七成研发人力，一处硅后死锁即可报废千万美元掩膜。从 5 kHz 仿真到 50 MHz 原型跨万倍速度差，须协同四道防线把关。
 
-千万美元流片不可逆性要求前端锁定功能零缺陷。本节依次剖析双覆盖测试平台、差分与形式化验证、FPGA 架构及原型加速权衡。
+## 受约束随机分层自动化测试台
 
-## 分层自动化测试平台与双维覆盖率闭环
+![](fig/uvm_testbench.svg){width=64%}
 
-![](fig/uvm_coverage_loop.svg){width=68%}
+分层测试台将高层业务事务同周期引脚电平解耦以复用测试序列。激励器在约束域内产出事务，记分板联动黄金模型自动判错并反馈盲区。
 
-激励、驱动、监视与计分板将业务事务同引脚时序解耦；代码覆盖率与功能交叉覆盖率双双达标且零失配，方可签署功能冻结。
+## 同步队列随机激励与黄金记分板实现
 
-## 受约束随机事务计分板与交叉覆盖收敛
-
-::: {.并排 left=50%}
+::: {.并排 left=55%}
 ```python
 def run_fifo_crv_session(depth, phase_weights, seed=42):
     """运行同步 FIFO 受约束随机测试平台，联动参考计分板并统计 3x4 功能交叉覆盖率。"""
@@ -30,12 +29,9 @@ def run_fifo_crv_session(depth, phase_weights, seed=42):
         for push in (False, True)
         for pop in (False, True)
     }
-    hit_bins = set()
-    mismatches = 0
 ```
 
 ```python
-            # DUT 同步读写语义（空态禁读、满态仅在并发读出腾位时允许同拍写入）
             do_pop = req_pop and (count > 0)
             do_push = req_push and (count < depth or do_pop)
             dut_rdata = dut_buf[rd_ptr] if do_pop else None
@@ -48,24 +44,27 @@ def run_fifo_crv_session(depth, phase_weights, seed=42):
 
             # 事务级计分板（Scoreboard）黄金队列比对
             ref_rdata = ref_q.popleft() if req_pop and len(ref_q) > 0 else None
-            if req_push and len(ref_q) < depth:
-                ref_q.append(wdata)
 ```
 :::
 
-轻载无偏随机跑 `400` 拍停于 `66.7%` 交叉覆盖率，经三段权重反馈调整后仅 `240` 拍即收敛至 `100%` 满覆盖。
+函数 `run_fifo_crv_session` 对三种水位与四类请求求笛卡尔积构建 12 个交叉仓。黄金双端队列镜像满态同拍弹出腾位契约，实现随机流量零误报裁决。
 
-## 协同差分测试与形式化模型检验
+## 双维覆盖率收敛曲线与交叉状态补洞
 
-<!-- 大纲 差分测试与形式化 -->
+![](fig/coverage_closure.svg){width=64%}
 
-![](fig/difftest_and_formal.svg){width=68%}
+代码覆盖率仅统计已写源码执行比例，须配合功能交叉覆盖率共同签核。轻载随机 400 拍停于 66.7% 漏检满态，三段加权反馈 240 拍即达 100%。
 
-提交级锁步比对配合异步中断注入实现十亿拍指令流实时裁决；有界模型检验免激励搜寻深层反例，等价性检查守卫综合网表。
+## 指令集协同差分测试与退休级锁步
+<!-- 大纲 差分测试与形式化证明 -->
 
-## 提交级锁步裁决与有界模型检验反例搜索
+![](fig/commit_difftest.svg){width=64%}
 
-::: {.并排 left=49%}
+乱序流水线含多拍停顿气泡，仅在指令退休瞬间同黄金模拟器建立等价契约。以 RTL 为主控经 DPI-C 同步注入外设与中断，可在算错当拍停机定位。
+
+## 退休级锁步比对与异步事件同步代码
+
+::: {.并排 left=55%}
 ```python
 def run_commit_difftest(program_map, rtl_cycle_trace, sync_async_events=True):
     """在指令退休提交点锁步比对 RTL 流水线轨迹与黄金参考模型，定位首个架构状态偏差。"""
@@ -82,6 +81,42 @@ def run_commit_difftest(program_map, rtl_cycle_trace, sync_async_events=True):
 ```
 
 ```python
+        committed += 1
+        if (evt["pc"], evt["rd"], evt["wdata"]) != (ref_pc, ref_rd, ref_wdata):
+            return {
+                "pass": False,
+                "fail_cycle": cyc,
+                "committed": committed,
+                "rtl_state": (evt["pc"], evt["rd"], evt["wdata"]),
+                "ref_state": (ref_pc, ref_rd, ref_wdata),
+            }
+    return {"pass": True, "fail_cycle": None, "committed": committed}
+```
+:::
+
+裁决器跳过气泡拍，退休拍同步注入中断与外设读值 42 后驱动模拟器单步比对。第 5 拍旁路故障误写 15 时，裁决器当场捕获其偏离真值 57 并锁定地址。
+
+## 并发时序断言与有界模型检验反例搜索
+
+![](fig/sva_bmc_formal.svg){width=64%}
+
+有界模型检验免人工激励，按拍展开状态转移并连同求反断言交由求解器检索。可满足时直接导出最短反例波形，不可满足则证明界限内零违例。
+
+## 有界模型检验最短反例搜索实现
+
+::: {.并排 left=55%}
+```python
+def bmc_check_invariant(init_state, input_alphabet, step_fn, invariant_fn, max_bound):
+    """有界模型检验（BMC），按拍数展开状态转移关系并搜寻违反 SVA 断言的最短反例输入波形。"""
+    if not invariant_fn(init_state):
+        return {"proven_up_to": 0, "cex_cycle": 0, "cex_trace": [], "explored": 1}
+
+    visited = {init_state}
+    frontier = deque([(init_state, [])])
+    explored = 1
+```
+
+```python
     while frontier:
         cur_state, trace = frontier.popleft()
         if len(trace) >= max_bound:
@@ -94,23 +129,21 @@ def run_commit_difftest(program_map, rtl_cycle_trace, sync_async_events=True):
                 return {
                     "proven_up_to": None,
                     "cex_cycle": len(nxt_trace),
-                    "cex_trace": nxt_trace,
 ```
 :::
 
-常规轻载随机跑 `3000` 拍漏检环形队列边界回绕漏洞，有界模型检验仅检索 `161` 次状态转移即导出 `8` 拍最短反例波形。
+针对环形队列满态指针回绕清零缺陷，常规轻载随机跑 3000 拍仍擦肩漏检。函数 `bmc_check_invariant` 仅检索 161 次转移即锁定 8 拍最短反例波形。
 
-## 异构岛式 FPGA 架构与比特流映射流程
+## 岛式 FPGA 查找表架构与跨片分割原型
+<!-- 大纲 FPGA 架构与原型经济边界 -->
 
-<!-- 大纲 FPGA 架构与工具链 -->
+![](fig/fpga_lut_partition.svg){width=64%}
 
-![](fig/fpga_arch_and_flow.svg){width=68%}
+配置存储赋予查找表与开关盒重构灵活性，互连占全片逾七成面积与六成延迟。大型芯片原型须将门控时钟改接使能端、多体映射多口堆并跨片时分复用。
 
-配置 SRAM 赋予查找表与开关盒无限次现场硬件重构灵活性；可编程互连占全片逾七成面积，经五步编译生成配置比特流。
+## 查找表配置掩码编码与硬件多路求值
 
-## 查找表配置 SRAM 真值编码与硬件多路求值
-
-::: {.并排 left=52%}
+::: {.并排 left=55%}
 ```python
 def build_klut_sram(k, bool_fn):
     """将任意 K 变量布尔函数编码为 FPGA K-LUT 的 2^K 位配置 SRAM 真值表掩码。"""
@@ -132,34 +165,10 @@ def eval_klut(sram_mask, inputs):
 ```
 :::
 
-`4-LUT` 用 `16` 个配置 SRAM 位表达全部 `65536` 种四变量函数；六变量组合锥切分为两级 `4-LUT` 后经 `64` 向量等价核验零误差。
+四输入查找表以 16 位配置存储覆盖全部 65536 种四变量函数并经多路树查表。六变量组合逻辑锥切分为两级查找表后，遍历 64 组向量核验零误差恒等。
 
-## 四级平台速度光谱与 FPGA/ASIC 物理经济边界
+## 同工艺物理代价与千万美元掩膜盈亏点
 
-<!-- 大纲 原型移植与加速权衡 -->
+![](fig/fpga_asic_crossover.svg){width=64%}
 
-![](fig/prototyping_and_tradeoff.svg){width=68%}
-
-`50 MHz` 原型较软件仿真提速万倍，移植须改门控时钟为 `CE` 并映射多口存储；小批量低延迟迭代选 FPGA，大规模定型量产选 ASIC。
-
-## 系统验证耗时比与千万美元掩膜盈亏平衡核算
-
-```python
-def evaluate_fpga_asic_tradeoff(workload_cycles, sw_sim_khz, emulator_mhz,
-                                fpga_proto_mhz, asic_ghz,
-                                nre_asic_usd, unit_asic_usd, unit_fpga_usd):
-    """对比四级验证/执行平台的负载运行耗时，并核算定制 ASIC 相对 FPGA 的量产盈亏平衡点。"""
-    t_sw_s = workload_cycles / (sw_sim_khz * 1e3)
-    t_emu_s = workload_cycles / (emulator_mhz * 1e6)
-    t_fpga_s = workload_cycles / (fpga_proto_mhz * 1e6)
-    t_asic_s = workload_cycles / (asic_ghz * 1e9)
-    crossover_units = math.ceil(nre_asic_usd / (unit_fpga_usd - unit_asic_usd))
-    return {
-        "sw_sim_hours": round(t_sw_s / 3600.0, 2), "sw_sim_days": round(t_sw_s / 86400.0, 2),
-        "emulator_s": round(t_emu_s, 1), "fpga_proto_s": round(t_fpga_s, 1),
-        "asic_s": round(t_asic_s, 2), "proto_speedup_vs_sw": round(t_sw_s / t_fpga_s, 1),
-        "crossover_units": crossover_units,
-    }
-```
-
-启动 Linux 在 `5 kHz` 仿真需 `4.63 天`，`50 MHz` 原型缩至 `40 秒`；`1200` 万美元掩膜成本在 `30,000` 颗出货量处跨过盈亏平衡点。
+同工艺纯软逻辑 FPGA 较定制硅片面积大 20 至 35 倍、动态功耗高逾十倍。在 1200 万美元掩膜成本与 400 美元单颗差价下，30,000 颗为量产盈亏交点。

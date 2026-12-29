@@ -1,65 +1,67 @@
-// 3.6.2 标准集成门控时钟（ICG）、编译型 SRAM 包装层与软硬核 IP 总线集成图。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  let W = 14.20
 
-  // 左栏 工艺相关单元包装层 ICG 与 SRAM (0 .. 6.70)
-  rect((0, 0.10), (6.70, 6.55), radius: 0.12, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(35%))
-  content((3.35, 6.22), anchor: "center", [*工艺相关门控时钟与编译型存储包装层*])
+  rect((0, 0.15), (8.35, 8.35), radius: 0.14, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(35%))
+  content((4.17, 7.92), anchor: "center", [工艺单元封装：门控时钟与存储])
 
-  unit(draw, (0.22, 4.78), (6.48, 5.88),
-    [*严禁手写与门拼凑门控时钟 `gclk = clk & en`*\ #tiny[`clk` 高电平期间组合使能 `en` 的任何竞争毛刺\ 会直接穿透与门形成伪时钟沿并破坏时钟树平衡]],
-    bg: warn.lighten(92%), c: warn)
+  boxnode(draw, (0.35, 6.00), (8.00, 7.45),
+    [禁手写 `gclk = clk & en`\ #tiny[高电平毛刺直穿成伪时钟沿]],
+    bg: bad.lighten(92%), c: bad)
 
-  // 标准 ICG 内部结构框
-  rect((0.22, 2.50), (6.48, 4.58), radius: 0.10, fill: white, stroke: 0.85pt + okcol)
-  content((3.35, 4.32), anchor: "center", small(text(fill: okcol)[*代工厂标准集成门控时钟单元（ICG Wrapper）*]))
+  rect((0.35, 2.85), (8.00, 5.65), radius: 0.12, fill: white, stroke: 0.85pt + okcol)
+  content((4.17, 5.30), anchor: "center", small(text(fill: okcol)[标准门控时钟 `icg_wrapper`]))
 
-  unit(draw, (0.38, 2.68), (2.28, 4.04),
-    [*测试或门*\ #tiny[`en | test_en`\ 兼容扫描链]], bg: grey.lighten(35%), c: ink)
-  unit(draw, (2.52, 2.68), (4.42, 4.04),
-    [*低电平锁存器*\ #tiny[`clk == 0` 采样\ `clk == 1` 闭锁]], bg: okcol.lighten(90%), c: okcol)
-  unit(draw, (4.66, 2.68), (6.32, 4.04),
-    [*无毛刺与门*\ #tiny[输出纯净门控\ 时钟 `gclk`]], new: true)
+  boxnode(draw, (0.60, 3.15), (2.75, 4.90),
+    [测试或门\ #tiny[`en|test_en`]],
+    bg: grey.lighten(40%), c: ink)
+  boxnode(draw, (3.10, 3.15), (5.35, 4.90),
+    [低通锁存\ #tiny[`clk` 高闭锁]],
+    bg: okcol.lighten(90%), c: okcol)
+  boxnode(draw, (5.70, 3.15), (7.75, 4.90),
+    [时钟与门\ #tiny[纯净 `gclk`]],
+    bg: accent.lighten(90%), c: accent)
 
-  line((2.28, 3.36), (2.52, 3.36), stroke: 0.8pt + ink, mark: arrow(ink))
-  line((4.42, 3.36), (4.66, 3.36), stroke: 0.8pt + okcol, mark: arrow(okcol))
+  line((2.75, 4.02), (3.10, 4.02), stroke: 0.8pt + ink, mark: arrow(ink))
+  line((5.35, 4.02), (5.70, 4.02), stroke: 0.8pt + okcol, mark: arrow(okcol))
 
-  // 编译型 SRAM 双模包装层
-  unit(draw, (0.22, 0.28), (6.48, 2.30),
-    [*编译型 SRAM 统一行为包装层（`sram_wrapper`）*\ #tiny[对外暴露统一读写使能、字节写掩码与休眠端口\ 功能仿真与原型阶段切行为级数组以加速调测\ 流片综合阶段经条件宏切为代工厂单双口硬宏]],
-    new: true)
+  boxnode(draw, (0.35, 0.50), (8.00, 2.45),
+    [存储包装层 `sram_wrapper`\ #small[仿真切数组，流片切 6T 硬宏]],
+    bg: accent.lighten(90%), c: accent)
 
-  // 右栏 软硬核 IP 标准总线集成与顶层边界契约 (6.96 .. 14.20)
-  rect((6.96, 0.10), (W, 6.55), radius: 0.12, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(35%))
-  content((10.58, 6.22), anchor: "center", [*软硬核 IP 标准总线集成与跨层次边界*])
+  rect((8.85, 0.15), (17.20, 8.35), radius: 0.14, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(35%))
+  content((13.02, 7.92), anchor: "center", [软硬核模块标准总线集成])
 
-  unit(draw, (7.18, 4.72), (10.38, 5.88),
-    [*可综合软核 IP*\ #tiny[开源处理器核、DMA\ 源码交付可跨工艺综合]], new: true)
-  unit(draw, (10.78, 4.72), (13.98, 5.88),
-    [*自研业务加速器*\ #tiny[张量脉动阵列与缓存\ 挂接标准主从握手口]], new: true)
+  boxnode(draw, (9.20, 5.95), (12.80, 7.45),
+    [可综合软核\ #tiny[处理器与 DMA]],
+    bg: accent.lighten(90%), c: accent)
+  boxnode(draw, (13.25, 5.95), (16.85, 7.45),
+    [自研加速器\ #tiny[脉动阵与缓存]],
+    bg: accent.lighten(90%), c: accent)
 
-  unit(draw, (7.18, 3.44), (13.98, 4.38),
-    [*片上高速 `AXI4` 互连矩阵与 `AXI-to-APB` 配置桥*\ #tiny[统一隔离主从读写时序、地址译码空间与跨时钟域边界]],
+  boxnode(draw, (9.20, 4.15), (16.85, 5.35),
+    [AXI4 互连矩阵与 APB 配置桥],
     bg: white, c: accent, w: 0.9pt)
 
-  line((8.78, 4.72), (8.78, 4.38), stroke: 0.8pt + accent, mark: arrow(accent))
-  line((12.38, 4.72), (12.38, 4.38), stroke: 0.8pt + accent, mark: arrow(accent))
+  line((11.00, 5.95), (11.00, 5.35), stroke: 0.8pt + accent, mark: arrow(accent))
+  line((15.05, 5.95), (15.05, 5.35), stroke: 0.8pt + accent, mark: arrow(accent))
 
-  unit(draw, (7.18, 1.78), (9.32, 3.08),
-    [*锁相环 `PLL`*\ #tiny[`APB` 配倍频比\ 输出全片主时钟]], bg: warn.lighten(92%), c: warn)
-  unit(draw, (9.51, 1.78), (11.65, 3.08),
-    [*高速 `SerDes`*\ #tiny[版图硬核 `PHY`\ 串并转换与均衡]], bg: warn.lighten(92%), c: warn)
-  unit(draw, (11.84, 1.78), (13.98, 3.08),
-    [*内存 `DDR PHY`*\ #tiny[连接数字控制器\ 驱动片外颗粒]], bg: warn.lighten(92%), c: warn)
+  boxnode(draw, (9.20, 2.20), (11.55, 3.55),
+    [锁相环\ #tiny[PLL 硬核]],
+    bg: bad.lighten(92%), c: bad)
+  boxnode(draw, (11.85, 2.20), (14.20, 3.55),
+    [高速串行\ #tiny[SerDes]],
+    bg: bad.lighten(92%), c: bad)
+  boxnode(draw, (14.50, 2.20), (16.85, 3.55),
+    [内存接口\ #tiny[DDR PHY]],
+    bg: bad.lighten(92%), c: bad)
 
-  line((8.25, 3.44), (8.25, 3.08), stroke: 0.8pt + warn, mark: arrow(warn))
-  line((10.58, 3.44), (10.58, 3.08), stroke: 0.8pt + warn, mark: arrow(warn))
-  line((12.91, 3.44), (12.91, 3.08), stroke: 0.8pt + warn, mark: arrow(warn))
+  line((10.37, 4.15), (10.37, 3.55), stroke: 0.8pt + bad, mark: arrow(bad))
+  line((13.02, 4.15), (13.02, 3.55), stroke: 0.8pt + bad, mark: arrow(bad))
+  line((15.67, 4.15), (15.67, 3.55), stroke: 0.8pt + bad, mark: arrow(bad))
 
-  unit(draw, (7.18, 0.28), (13.98, 1.50),
-    [*顶层焊盘环（Pad Ring）与硬核集成契约*\ #tiny[模拟电源、参考时钟与高速差分线直通芯片顶层引脚\ 仿真加载厂商行为模型以核验配置序列与锁定握手]],
+  boxnode(draw, (9.20, 0.50), (16.85, 1.85),
+    [模拟电源与差分线直连顶层焊盘环],
     bg: okcol.lighten(90%), c: okcol)
 })
