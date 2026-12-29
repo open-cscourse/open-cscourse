@@ -1,31 +1,26 @@
-// 4.3.9 对等系统与分布式操作系统配图公共样式。
 #import "@preview/cetz:0.5.3": canvas, draw
 
 #let accent = rgb("#0B7285")
 #let ink = rgb("#1F2D3A")
-#let warn = rgb("#C92A2A")
+#let bad = rgb("#C92A2A")
 #let okc = rgb("#2B8A3E")
 #let amb = rgb("#D9480F")
-#let grey = rgb("#E9ECEF")
 #let soft = rgb("#F8F9FA")
-#let sans = ("Fira Sans", "Noto Sans CJK SC")
-#let mono = ("JetBrains Mono", "Noto Sans Mono CJK SC")
+#let muted = rgb("#E9ECEF")
 
 #let base(body) = {
-  set page(width: auto, height: auto, margin: 4pt, fill: none)
-  set text(font: sans, size: 8.5pt, fill: ink, lang: "zh", region: "cn")
-  set par(leading: 0.46em)
-  show raw: set text(font: mono, size: 6.7pt)
+  set page(width: auto, height: auto, margin: 6pt, fill: white)
+  set text(font: ("Fira Sans", "Noto Sans CJK SC"), size: 8.5pt, fill: ink, lang: "zh", region: "cn")
+  set par(leading: 0.45em)
+  show raw: set text(font: ("JetBrains Mono", "Noto Sans Mono CJK SC"), size: 7.2pt)
   body
 }
 
 #let small(body) = text(size: 7.6pt, body)
-#let tiny(body) = text(size: 6.9pt, body)
-#let arrow(col) = (end: "stealth", fill: col, scale: 0.72)
+#let tiny(body) = text(size: 7.0pt, body)
+#let arrow(col) = (end: "stealth", fill: col, scale: 0.68)
 
-#let unit(d, a, b, body, new: false, bg: none, c: none, w: 0.8pt) = {
-  let fill_c = if bg != none { bg } else if new { accent.lighten(90%) } else { white }
-  let stroke_c = if c != none { c } else if new { accent } else { ink }
-  d.rect(a, b, radius: 0.10, fill: fill_c, stroke: w + stroke_c)
+#let box-node(d, a, b, body, fill-c: white, stroke-c: ink, radius: 0.14, w: 0.8pt) = {
+  d.rect(a, b, radius: radius, fill: fill-c, stroke: w + stroke-c)
   d.content(((a.at(0) + b.at(0)) / 2, (a.at(1) + b.at(1)) / 2), anchor: "center", align(center, body))
 }

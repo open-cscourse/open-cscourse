@@ -1,37 +1,28 @@
 # 网站架构与云计算
 
-## 本节逻辑脉络与核心系统问题
+## 双级负载均衡与无状态横向扩展
+<!-- 大纲 横向扩展、缓存与异步削峰 -->
 
-<!-- 大纲 网站横向扩展与大规模缓存 -->
+![](fig/lb_scaleout.svg){width=64%}
 
-![](fig/roadmap.svg){width=72%}
+业务层外置全部会话状态后，任意实例等价可替并支持秒级水平扩缩容。外部流量经就近解析、四层五元组哈希包转发与七层网关卸载平滑进入实例池。
 
-围绕高扇出长尾延迟、分布式缓存一致性与万台机房多租户弹性利用率三大挑战，本节自顶向下贯通在线网站架构、缓存治理、仓库级云底座、容器编排与无服务器计算。
+## 扇出尾延迟对冲与三级过载保护链
 
-## 多层无状态横向扩展与扇出尾延迟对冲
+![](fig/overload_guard.svg){width=64%}
 
-![](fig/scaleout_tail.svg){width=58%}
+$m$ 路并行扇出将单机长尾概率 $p$ 放大为 $1 - (1 - p)^m$，P95 对冲仅增 5.1% 调用即将聚合 P99 从 178.9 ms 压至 51.6 ms。真实过载时靠限流、舱壁隔离与熔断降级阻断雪崩。
 
-应用层外置会话实现无状态水平扩容；$m$ 路并行扇出将单机长尾概率 $p$ 放大为 $1 - (1 - p)^m$，在单节点 `p95` 阈值处补发幂等对冲请求仅增约 `5.1%` 负载即可截断长尾。
+## 旁路缓存租约一致性与三大异常防线
 
-## 大规模旁路缓存租约与有界负载一致性哈希
+![](fig/cache_defense.svg){width=64%}
 
-![](fig/cache_leases.svg){width=58%}
+64 位单调租约在数据库更新失效时同步作废，拦截迟到脏写并借冷却单飞消除热点击穿。布隆过滤配空值哨兵防穿透，生存期随机抖动配有界哈希顺延分流防雪崩。
 
-`64` 位单调租约令牌结合冷却期单飞同时消除并发旧值回填与热点失效惊群；空值负缓存拦截穿透，有界负载一致性哈希按 $(1 + \epsilon)$ 上界顺时针溢出热点以防范分片雪崩。
+## 租约旁路缓存防脏写与防穿透核心实现
 
-## 扇出对冲请求与租约旁路缓存核心实现
-
-::: {.并排 left=48%}
+::: {.并排 left=55%}
 ```python
-def fanout_tail_prob(single_tail_p, fanout_m):
-    """计算 m 个独立并行子请求中至少一个撞上单节点长尾（概率 p）的端到端概率。"""
-    return 1.0 - ((1.0 - single_tail_p) ** fanout_m)
-```
-
-```python
-    def set_with_lease(self, key, value, token, now, ttl_sec=60.0):
-        """仅当租约令牌仍有效且匹配时才允许写回缓存，拦截陈旧读回填与穿透。"""
         active = self.leases.get(key)
         if active is None or active[0] != token:
             return "STALE_REJECTED"
@@ -39,7 +30,9 @@ def fanout_tail_prob(single_tail_p, fanout_m):
         val = NULL_SENTINEL if value is None else value
         self.store[key] = (val, now + ttl_sec)
         return "STORED"
+```
 
+```python
     def invalidate(self, key):
         """数据库更新后删除缓存键并同步作废在途租约，封堵并发旧值回填。"""
         self.store.pop(key, None)
@@ -47,46 +40,31 @@ def fanout_tail_prob(single_tail_p, fanout_m):
 ```
 :::
 
-百路扇出令单机 `1%` 长尾放大至 `63.4%`；数据库更新调用 `invalidate` 时同步清除待决租约，使迟到读者的脏写回填被确定性拦截。
+写后调用 `invalidate` 删除缓存键并同步销毁待决租约，令迟到旧值写回被判为 `STALE_REJECTED`。查库为空时写入 `NULL_SENTINEL` 短效负缓存以拦截重复穿透。
 
-## 仓库级计算机能效结构与微虚拟机硬隔离底座
+## 异步消息队列削峰填谷与幂等死信治理
 
-<!-- 大纲 仓库级计算机与容器编排 -->
+![](fig/mq_async.svg){width=64%}
 
-![](fig/wsc_microvm.svg){width=58%}
+突发写洪峰先以百微秒顺序日志追加缓冲，再由消费者组按分区并发拉取展平为恒速落库流。下游凭唯一业务键幂等去重，超重试上限的坏消息转入死信队列隔离审计。
 
-仓库级计算机借脊叶网池化解耦硬件并将电能使用效率压向 `1.10`；AWS Nitro 用专用 DPU 板卡卸载网络存储虚拟化，Firecracker 微虚拟机以低于 `5 MiB` 内存和 `125 ms` 启动兼顾硬隔离与高密度。
+## 仓库级计算机与多租户虚拟化谱系
+<!-- 大纲 云底座虚拟化与容器编排 -->
 
-## 容器编排声明式调谐与在线离线 QoS 混部
+![](fig/virt_spectrum.svg){width=64%}
 
-![](fig/k8s_serverless.svg){width=58%}
+仓库级计算机借无阻塞脊叶网解耦算力与存储并将电能使用效率压向 1.10。AWS Nitro 用专用板卡硬件卸载网块虚拟化，Firecracker 微虚拟机以低于 5 MiB 内存兼顾硬隔离与高密度。
 
-Kubernetes 控制器按水平触发循环比对 `etcd` 中的期望状态与节点实际状态；单机按 `requests` 配额保底在线服务，容许零配额 `BestEffort` 离线任务借用闲置内存并在超压时最先被驱逐。
+## 声明式控制循环、服务网格与在离线混部
 
-## 单机在线离线超卖准入与分级内存驱逐实现
+![](fig/k8s_mesh.svg){width=64%}
 
-::: {.并排 left=50%}
+控制器按水平触发循环比对 `etcd` 期望状态与实际状态驱动幂等收敛，并借同组边车透明接管认证与遥测。单机按 `requests` 保底在线，容许零配额 `BestEffort` 借用闲置内存。
+
+## 在线离线超卖准入与内存分级驱逐实现
+
+::: {.并排 left=55%}
 ```python
-    def admit(self, name, qos, cpu_req, mem_req, cpu_use, mem_use):
-        """准入阶段仅核对已承诺 Requests 总和是否超出物理容量（BestEffort 为 0）。"""
-        req_cpu = sum(p["cpu_req"] for p in self.pods.values()) + cpu_req
-        req_mem = sum(p["mem_req"] for p in self.pods.values()) + mem_req
-        if req_cpu > self.cpu_cap or req_mem > self.mem_cap:
-            return False
-        self.pods[name] = {
-            "qos": qos,
-            "cpu_req": cpu_req,
-            "mem_req": mem_req,
-            "cpu_use": cpu_use,
-            "mem_use": mem_use,
-        }
-        return True
-```
-
-```python
-    def enforce_memory_pressure(self):
-        """当实际内存占用超限时，按 BestEffort -> Burstable -> Guaranteed 顺序驱逐。"""
-        evicted = []
         while sum(p["mem_use"] for p in self.pods.values()) > self.mem_cap:
             victim = min(
                 self.pods.items(),
@@ -94,16 +72,28 @@ Kubernetes 控制器按水平触发循环比对 `etcd` 中的期望状态与节�
             )[0]
             evicted.append(victim)
             del self.pods[victim]
-        return evicted
+```
+
+```python
+        req_cpu = sum(p["cpu_req"] for p in self.pods.values()) + cpu_req
+        req_mem = sum(p["mem_req"] for p in self.pods.values()) + mem_req
+        if req_cpu > self.cpu_cap or req_mem > self.mem_cap:
+            return False
 ```
 :::
 
-分离请求配额与实际占用可将机房内存利用率从 `40.6%` 推升至 `78.1%`，波峰内存超压时精准驱逐离线批任务以守护在线核心业务。
+分离承诺配额与实占可将 64 GiB 节点平峰内存利用率从 40.6% 拉升至 78.1%。在线波峰实占越界时，分级驱逐毫秒级回收离线容器组内存以守护在线业务。
 
-## 无服务器计算快照恢复与保活池仿真实现
-
+## 无服务器冷启动快照与算力状态解耦
 <!-- 大纲 无服务器计算与云栈选型 -->
 
+![](fig/serverless_snap.svg){width=64%}
+
+无服务器在空闲期缩容至零，借微虚拟机内存快照按需恢复（重置随机种子）与保活热池大幅压缩启动耗时。短命函数采取搬运数据到算力模式，依托外部托管底座持久化状态。
+
+## 有界负载哈希与无服务器保活池实现
+
+::: {.并排 left=55%}
 ```python
         if idle_pool:
             free_since = idle_pool.pop()
@@ -113,20 +103,27 @@ Kubernetes 控制器按水平触发循环比对 `etcd` 中的期望状态与节�
         else:
             cold_starts += 1
             init_sec = cold_ms / 1000.0
-            instance_sec += init_sec + exec_sec
-            latencies_ms.append(cold_ms + exec_sec * 1000.0)
-            idle_pool.append(t + init_sec + exec_sec)
 ```
 
-保活热池将波内后续请求加速至 `2 ms` 复用并在静默超时后自动缩容至零；配合 `28 ms` 微虚拟机内存快照按需恢复，仅消耗常驻虚拟机 `6.6%` 的实例秒即可将 `p99` 压至 `78.0 ms`。
+```python
+            for step in range(len(self.ring)):
+                _, cand = self.ring[(idx + step) % len(self.ring)]
+                if (not bounded) or loads[cand] < cap:
+                    chosen = cand
+                    break
+            loads[chosen] += 1
+```
+:::
 
-## 云计算执行抽象与分布式架构选型对照
+有界负载一致性哈希在主分片触顶时顺时针溢出，将最热节点负载从 278 次封顶至 125 次。60 秒保活配 28 ms 快照恢复仅耗常驻机 6.6% 实例秒即可将 P99 压至 78.0 ms。
 
-| 云端层次与执行范式 | 隔离边界与冷启动量级 | 状态管理与弹性计费粒度 | 典型系统与适用工作负载 |
+## 云端执行抽象与分布式架构选型对照
+
+| 云端层次与执行范式 | 隔离边界与启动 | 状态与弹性计费粒度 | 代表系统与负载 |
 |---|---|---|---|
-| 多层无状态接入与缓存 | 网关限流配租约内存缓存 | 会话外置；拦截九成以上读请求 | `Maglev`、`Envoy`、`Memcached`、`TAO` |
-| 硬件卸载弹性虚拟机（IaaS） | 独立内核配 DPU 卸载，秒级启动 | 可挂云块盘长驻状态；按秒或小时计费 | `AWS Nitro EC2`，长驻数据库与异构环境 |
-| 声明式编排容器组（K8s） | 共享内核或微虚拟机，毫秒至秒级 | `Pod/CNI/CSI`；在离线混部高利用率 | `Borg`、`Kubernetes`，常驻微服务与批作业 |
-| 事件驱动无服务器（FaaS） | `Firecracker` 快照恢复，十毫秒级 | 算力状态分离靠 `BaaS`；毫秒级缩至零 | `AWS Lambda`，突发间歇事件与弹性流水线 |
+| 双级网关与缓存队列 | 限流配租约与日志 | 会话外置，读缓存写削峰 | Maglev、Memcached、Kafka |
+| 硬件卸载虚拟机 | 独立内核配板卡，秒级 | 云块盘长驻，按秒计费 | AWS Nitro EC2，自建库 |
+| 声明式编排容器组 | 共享内核或微虚机 | 扁平网络，混部高利用 | Borg、Kubernetes，微服务 |
+| 事件驱动无服务器 | 微虚机快照，十毫秒级 | 算力状态解耦，缩至零 | AWS Lambda，突发事件流 |
 
-从接入网关直至无服务器云底座演进完毕后，第 4.3.9 节将转向广域去中心化环境，探讨对等网络系统与分布式操作系统。
+中心化云机房围绕算力状态解耦与多租户统计复用完成了全栈演进。下一节将跳出单一管理域，探讨广域去中心化的对等网络与分布式操作系统。

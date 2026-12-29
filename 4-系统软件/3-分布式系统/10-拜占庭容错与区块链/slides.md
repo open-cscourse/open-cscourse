@@ -1,22 +1,21 @@
 # 拜占庭容错与区块链
 
-## 本节逻辑脉络与核心系统问题
+## 两面派欺骗与拜占庭 $3f + 1$ 法定人数下界
+<!-- 大纲 拜占庭容错与联盟共识 -->
 
-<!-- 大纲 拜占庭容错与 PBFT -->
+![](fig/byzantine_quorum.svg){width=64%}
 
-![](fig/roadmap.svg){width=72%}
+异步网络中至多 $f$ 台恶意节点可能永久静默，迫使单轮法定人数上限取 $Q = N - f$；任意两法定人数交集 $|Q_1 \cap Q_2| \ge N - 2f$ 扣除 $f$ 名潜在叛徒后仍须保留至少 1 台诚实见证节点，由此推出 $N \ge 3f + 1$ 与最小投票门槛 $2f + 1$。
 
-围绕跨机构恶意双面欺骗与开放网络女巫攻击两大难题，本节从许可域 PBFT 共识推进至比特币工作量证明账本，最终贯通确定性智能合约与二层 Rollup 扩容。
+## 实用拜占庭容错 PBFT 三阶段广播与跨视图安全
 
-## 拜占庭容错法定人数下界与 PBFT 三阶段共识
+![](fig/pbft_phases.svg){width=64%}
 
-![](fig/bft_pbft.svg){width=58%}
+PBFT 依靠预准备主节点定序与准备阶段全网收集 $2f + 1$ 票锁定单一视图内的全序唯一性；提交阶段再次全网收集 $2f + 1$ 票，确保至少 $f + 1$ 台诚实节点已持久化准备证书，使其必与后续任意 $2f + 1$ 份视图切换汇报交叠。
 
-异步活性限制单轮至多等待 $N - f$ 台响应，两法定人数交集剔除 $f$ 台双面节点后仍须含诚实见证者，推出 $N \ge 3f + 1$；PBFT 借准备与提交锁住跨视图安全，HotStuff 靠门限签名降至 $O(N)$ 通信。
+## 法定人数交集核验与双面发包拦截实现
 
-## 拜占庭交集下界与 PBFT 投票核心实现
-
-::: {.并排 left=46%}
+::: {.并排 left=55%}
 ```python
 def bft_quorum_intersection(n_nodes, f_faulty):
     """计算最多容忍 f_faulty 个拜占庭节点时的最大活性法定人数、最小交集与诚实交集下界。"""
@@ -31,40 +30,35 @@ def bft_quorum_intersection(n_nodes, f_faulty):
     }
 ```
 
-```python
-    for r in honest_ids:
-        my_digest = accepted_pre.get(r)
-        if my_digest is None:
-            continue
-        votes = sum(1 for h in honest_ids if accepted_pre.get(h) == my_digest) + len(byz_set)
-        if votes >= quorum:
-            prepared_at[r] = my_digest
-
-    # 第三阶段 COMMIT，仅进入 prepared 状态的诚实副本广播提交票，收满 2f + 1 票方可执行提交
-    committed_at = {}
-    for r in honest_ids:
-        p_digest = prepared_at.get(r)
-        if p_digest is None:
-            continue
-        commit_votes = sum(1 for h in honest_ids if prepared_at.get(h) == p_digest) + len(byz_set)
-        if commit_votes >= quorum:
-            committed_at[r] = p_digest
-```
+- $N = 3, f = 1$ 时法定人数为 2，交集仅 1 台节点，保底诚实见证者为 0，单名叛徒双面发包即可诱发状态分裂
+- $N = 4, f = 1$ 时法定人数升至 3，交集至少 2 台节点，保底含 1 台诚实见证者
+- 恶意主节点向两侧分投冲突摘要 `"fork_A"` 与 `"fork_B"` 时，两支均卡在 2 票以下无法提交，超时后安全触发视图切换
 :::
 
-四节点集群以 `3` 票法定人数抵御主节点双面发包，冲突分支均无法越过门槛并安全触发视图切换。
+法定人数交集中的诚实见证者在同一视图同一序号终生只投一票，从根源上阻断了双份冲突准备证书的形成。
 
-## 比特币哈希链、默克尔树 SPV 与分叉收敛
+## HotStuff 门限聚合签名星型拓扑与区块流水线
 
-<!-- 大纲 比特币与中本聪共识 -->
+![](fig/hotstuff_star.svg){width=64%}
 
-![](fig/blockchain_utxo.svg){width=58%}
+HotStuff 让备份节点仅向主节点单发门限部分签名，由主节点合成为定长法定人数证书 QC 再星型扇出下发；准备、预提交与提交三轮阶段均匀搭载于连续链式区块构成流水线，将常态出块与视图切换的单轮消息复杂度均由 $O(N^2)$ 压降至线性 $O(N)$。
 
-工作量证明将投票权锚定于稀缺物理算力以抵御女巫攻击；轻节点凭 `80` 字节区块头与 $O(\log_2 M)$ 默克尔路径验真，UTXO 账本沿最大累计工作量主链实现概率终局收敛。
+## 哈希指针区块头链、默克尔树轻节点验证与 UTXO
+<!-- 大纲 开放网络与区块链共识 -->
 
-## 默克尔树轻节点验证与中本聪追赶概率实现
+![](fig/merkle_spv.svg){width=64%}
 
-::: {.并排 left=48%}
+比特币以嵌入前块哈希 `PrevHash` 的 80 字节区块头构建防篡改哈希链，篡改历史交易必致后续块头哈希全断；轻节点仅同步块头链并凭 $O(\log_2 M)$ 长度的默克尔兄弟路径验真，配合未花费交易输出 UTXO 的整笔原子销毁拦截同链双花。
+
+## 开放网络女巫威胁、工作量证明与权益证明罚没
+
+![](fig/pow_pos_consensus.svg){width=64%}
+
+工作量证明要求暴力枚举 `Nonce` 使双重 SHA-256 低于每 2016 块动态校准的阈值，将表决权绑定于物理算力并按最大累计工作量主链实现概率终局；权益证明改用链上锁定质押金抗女巫，叠加三分之二权重检查点投票与双签本金罚没实现分钟级确定终局。
+
+## 轻节点默克尔验证与中本聪泊松追赶概率实现
+
+::: {.并排 left=55%}
 ```python
 def verify_spv_merkle_proof(tx_id, proof, expected_root):
     """轻节点仅凭区块头中的默克尔根与对数长度兄弟路径核验交易包含性。"""
@@ -77,50 +71,23 @@ def verify_spv_merkle_proof(tx_id, proof, expected_root):
     return cur == expected_root
 ```
 
-```python
-def nakamoto_catchup_prob(attacker_share_q, confirmations_z):
-    """按中本聪论文泊松追赶模型计算算力占比 q 的攻击者在 z 个确认后逆转主链的概率。"""
-    if attacker_share_q >= 0.5:
-        return 1.0
-    honest_p = 1.0 - attacker_share_q
-    ratio = attacker_share_q / honest_p
-    lam = confirmations_z * ratio
-    prob = 1.0
-    for k in range(confirmations_z + 1):
-        poisson = (lam ** k) * math.exp(-lam) / math.factorial(k)
-        prob -= poisson * (1.0 - (ratio ** (confirmations_z - k)))
-    return prob
-```
+- 单块容纳 1024 笔交易时，轻节点仅需 10 个兄弟哈希共 320 字节即可独立还原块头默克尔根
+- 敌手占 10% 算力时，等待 6 个确认块即可将双花逆转概率压低至 0.0243%
+- 敌手升至 30% 算力时，6 确认仍有 13.21% 风险，须等待 24 个确认块才压至 0.0811%
 :::
 
-`1024` 笔交易仅需 `10` 个兄弟哈希即可完成 SPV 核验；攻击算力占 `10%` 时等待 `6` 个确认块可将双花逆转率压至 `0.0243%`。
+对数级默克尔审计路径消除了轻节点的存储瓶颈；中本聪泊松追赶模型则定量给出了不同敌手算力威胁下的安全确认深度。
 
-## 确定性智能合约燃气回滚与二层 Rollup 扩容
+## 确定性智能合约虚拟机、燃气边界与防重入准则
+<!-- 大纲 智能合约与分层扩容 -->
 
-<!-- 大纲 智能合约与扩容架构 -->
+![](fig/evm_gas_cei.svg){width=64%}
 
-![](fig/evm_rollup.svg){width=56%}
-
-确定性虚拟机按字节码扣减预付燃气并在耗尽时原子回滚业务状态，配合检查生效交互准则防范跨合约重入；二层 Rollup 将链下高频批量执行与一层数据可用性验证彻底解耦。
+以太坊虚拟机剥离浮点数、宿主机时钟与外部网络套接字以确保全球异构节点重放出逐位一致的状态树根；逐指令扣减预付燃气并在触发 `Out-of-Gas` 时原子回滚业务状态且照扣手续费以化解停机威胁，合约内则须先行清零账本再发起外部交互以阻断递归重入。
 
 ## 燃气耗尽原子回滚与检查生效交互防护实现
 
-::: {.并排 left=52%}
-```python
-        while pc < len(program):
-            inst = program[pc]
-            op = inst[0]
-            cost = OPCODE_GAS[op]
-            if gas_used + cost > gas_limit:
-                # 燃气耗尽时恢复业务状态快照，但全额扣除 gas_limit 费用补偿验证节点算力开销
-                self.balances = snap_balances
-                self.storage = snap_storage
-                self.balances[sender] -= max_fee
-                self.balances[proposer] = self.balances.get(proposer, 0) + max_fee
-                return "OUT_OF_GAS_ROLLED_BACK", gas_limit
-            gas_used += cost
-```
-
+::: {.并排 left=55%}
 ```python
         if self.safe_mode:
             # 检查生效交互模式，在发起外部调用转移控制流之前先行完成内部账本清零
@@ -131,17 +98,27 @@ def nakamoto_catchup_prob(attacker_share_q, confirmations_z):
                 attacker_hook(self)
             return True
 ```
+
+- 正常程序耗费 5003 燃气提交 `counter` 为 1，死循环在触及 6000 燃气上限时强制停机
+- 触发 `Out-of-Gas` 后业务状态回滚至交易前快照，但全额扣除 6000 费用补偿验证节点算力
+- 脆弱顺序被递归回调抽干全部 300 单位资金，CEI 顺序先行清零存款，严格限提 100 单位
 :::
 
-死循环触发燃气耗尽后合约存储保持零污染且照扣手续费；外部调用前先行清零内部账本可彻底阻断递归重入盗提。
+业务状态原子回滚配算力费用照扣的非对称语义抵御了死循环拒绝服务；先改内部状态再发起外部交互的顺序则彻底封堵了跨合约重入。
 
-## 分布式共识范式与区块链扩容架构对照
+## 分层扩容架构：链下批量执行与两类汇总证明
 
-| 共识与执行范式 | 准入边界与容错阈值 | 终局延迟与吞吐量级 | 代表系统与核心代价边界 |
+![](fig/layer2_rollup.svg){width=64%}
+
+二层汇总将数千笔交易的高频执行移至链下定序器，仅把高倍率压缩的交易批次与前后状态根写入一层主网锚定数据可用性，使单笔燃气摊薄数十倍；乐观汇总靠 7 天挑战窗口与二分查找单步欺诈证明纠错，零知识汇总靠链下生成密码学有效性证明在一层常数级验算后即刻终局。
+
+## 四类分布式共识与可验证状态机工程权衡
+
+| 共识与状态机范式 | 准入边界与容错阈值 | 通信复杂度与终局延迟 | 吞吐量级与核心代价边界 |
 |---|---|---|---|
-| 机房崩溃容错（CFT） | 受控许可域，$N \ge 2f + 1$ | 毫秒级确定终局，数万 TPS | `Paxos`、`Raft`，无法抵御恶意篡改报文 |
-| 许可拜占庭容错（BFT） | 联盟认证域，$N \ge 3f + 1$ | 亚秒至秒级确定终局，数千 TPS | `PBFT`（$O(N^2)$）、`HotStuff`（线性 $O(N)$） |
-| 工作量证明公链（PoW） | 开放无许可，诚实算力过半 | 十分钟至小时概率终局，约七 TPS | `Bitcoin`，抵御女巫攻击但算力电力开销高 |
-| 权益证明配二层 Rollup | 质押准入，诚实质押超三分之二 | 检查点确定终局，二层达数千 TPS | `Ethereum Gasper` 配乐观欺诈证明或零知识证明 |
+| 机房崩溃容错（Paxos 与 Raft） | 受控许可域，$N \ge 2f + 1$ | 主从单轮 $O(N)$，毫秒级确定终局 | 每秒数万笔，无法防御单点恶意伪造双面报文 |
+| 联盟拜占庭容错（PBFT 与 HotStuff） | 身份认证域，$N \ge 3f + 1$ | 全互连 $O(N^2)$ 至星型 $O(N)$，亚秒至秒级确定终局 | 每秒数千至上万笔，受限于封闭名册无法开放免审批准入 |
+| 工作量证明公链（Bitcoin PoW） | 开放无许可，诚实算力过半 | 流言广播配 10 分钟出块，小时级概率终局 | 每秒约 7 笔，彻底抗女巫自由进出但物理算力电力消耗大 |
+| 权益证明配二层汇总（PoS 加 Rollup） | 质押准入，诚实质押超三分之二 | 委员会投票配双签罚没，分钟级检查点确定终局 | 一层每秒数十笔、二层每秒数千笔，共享一层安全并兼顾高吞吐 |
 
-从单机房崩溃容错协调直至开放广域网可验证状态机复制，分布式系统在信任边界与通信效率之间完成了严密闭环。
+随着信任边界从受控单机房逐步放宽至开放广域网，分布式系统通过法定人数交集升级、稀缺资源绑定与执行验证分层解耦实现了安全性与扩展性的闭环。

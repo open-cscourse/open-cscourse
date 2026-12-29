@@ -1,40 +1,28 @@
 # 对等系统与分布式操作系统
 
-在第 4.3.3 节至第 4.3.8 节讨论的共识状态机、分片存储、批流处理与云平台中，系统均运行在受控机房内，依托高速全互联网络与主节点或在线多数派裁定全局顺序。一旦分布式系统跨出受控机房，或试图在系统软件层进一步抹平跨机编程边界，两类架构难题便随之显现。第一类来自无中心与弱连接的广域自治环境，在移动终端间歇性断网或百万台家庭主机高频动态上下线扰动（Churn）场景下，系统无法凑齐多数派或依赖中心目录，必须依靠局部随机配对收敛状态、以极小邻居表达成对数跳数路由，并激励自治节点主动贡献带宽。第二类来自跨机透明抽象的物理边界，应用程序能否像读写单机虚拟内存那样访问远端主机物理内存，内核能否将集群封装为单一系统映像，以及为何当代云底座最终转向进程级命名空间隔离配用户态集群编排，正是本小节探讨的核心系统问题。
+当新版操作系统镜像或数十吉字节的开源大模型权重发布时，若全球一百万台主机同时向中心服务器拉取数据，传统客户端-服务器（client-server，简称 C/S，由固定中心节点响应全部终端请求的主从架构）模式会立刻触及源站出口带宽极限。设文件体积为 4 GiB，中心源站配备 100 Gb/s（即 12.5 GB/s）骨干网出口，即便链路满载且零重传损耗，向一百万台终端推送总计约 4 PiB 载荷也需连续传输逾 95 小时，单机分摊吞吐跌至 100 kb/s。主从架构中每个新增客户端都是纯消耗者，服务端出口容量 $C_s$ 被并发规模 $N$ 摊薄为 $C_s / N$。对等网络（peer-to-peer network，简称 P2P，自治主机地位对称、既消费服务又向同伴提供资源的去中心化网络）扭转了这一供需关系。只要令每台下载终端在获取首个分块后立即充当供血节点向同伴上传，即便单台家用主机上行贡献速率 $u$ 仅为 20 Mb/s，一百万台对等节点汇聚的总供给容量 $C_s + N u$ 也能达到 20 Tb/s，相当于源站出口的 200 倍，使整体分发耗时随规模呈对数级收敛。
 
-本小节预先明确三点约定。第一，广域覆盖网中地位对称的自治主机称为“对等节点”（Peer），运行共享内存运行时或操作系统内核的计算机称为“CPU 主机”；第二，容量采用二进制精确单位（如 `4 KiB`、`256 KiB`），分布式哈希表标识符空间记作模 $2^m$ 整数环或 $m$ 位前缀树，并与第 4.3.2 节向量时钟及无冲突复制数据类型、第 4.3.6 节一致性哈希和 Merkle 树保持符号一致；第三，配套仓库 `code/p2p_dos.py` 提供反熵收敛、Bayou 冲突合并、Chord 指状表稳定化、Merkle 对账与 BitTorrent 畅通激励、惰性释放一致性孪生差异及 Plan 9 命名空间的教学示意实现，均可由 `code/test.py` 直接核验。全节按五步脉络递进展开，整体逻辑结构如下图所示。
+![中心化客户端-服务器架构受限于源站固定出口带宽而随并发规模降速，对等网络令每个下载节点同步上传已有分块从而使全网总服务容量随参与节点数线性自扩展。](fig/p2p_scale.svg){width=88%}
 
-![本小节的逻辑结构导图。承接第 4.1.9 节页保护、第 4.3.2 节最终一致与第 4.3.6 节一致性哈希，依次剖析弱连接反熵与 Bayou 乐观复制、结构化对等网与分布式哈希表、内容寻址与博弈激励分发及 CDN、克服页级伪共享的惰性释放一致性分布式共享内存，以及从内核级单一系统映像到 Plan 9 命名空间与容器编排的演进。](fig/roadmap.svg){width=94%}
+一旦分布式系统走出受控机房的高速全互联网络与在线多数派仲裁环境，跨入百万台自治主机高频动态上下线扰动（churn，节点频繁加入与意外退出的拓扑剧烈变化现象）的广域开放网络，两类深层系统挑战便浮出水面。在广域协作侧，弱连接节点须在凑不齐多数派时靠局部随机配对收敛状态，在无中心目录时仅凭对数级邻居定位任意数据键，并在不可信环境中校验分块、激励上行供血及穿透内网网关。在集群内核侧，研究者曾试图借分布式共享内存与单一系统映像分布式操作系统透明抹平跨机边界；审视这些强透明抽象在延迟悬崖与局部故障前的碰壁过程，能清晰揭示系统软件转向进程私有命名空间配集群资源内核的演进逻辑。
 
-第一部分将分析弱连接环境下的流行病传播与反熵协议，推导拉取与双向推拉在收敛尾部的二次平方加速效应，阐明 Bayou 双区写日志与应用级依赖检查合并过程，并界定 Merkle 树增量对账及两类无冲突复制数据类型的通道条件。
+## 弱连接流言反熵与乐观复制
 
-第二部分将对比非结构化洪泛覆盖网与结构化分布式哈希表，推导 Chord 如何用 $O(\log N)$ 指状表达成对数跳数查找并靠后台稳定化抵御节点扰动，再解析 Kademlia 对称异或度量、长寿节点优先 $k$ 桶与并行 $\alpha$ 查找机制。
+在跨地域无主集群与移动边缘网络中，终端频繁遭遇间歇断网与数小时离线分区，无法依赖同步多数派仲裁。1987 年 Alan Demers 等借鉴传染病动力学提出流行病协议（epidemic protocol，亦称流言协议 gossip protocol，节点周期性随机挑选同伴交换数据以将更新扩散至全网的无中心机制）[^439-demers-bayou]，无需全局拓扑即可实现状态传播。
 
-第三部分将阐述密码学哈希内容寻址与有向无环 Merkle 图的自校验去重特性，拆解 BitTorrent 稀缺优先选块与一报还一报畅通激励博弈，并对比托管式内容分发网络的地理域名路由、任播接入与分层回源屏蔽架构。
+[^439-demers-bayou]: 流行病谣言传播与反熵推拉收敛模型由 Alan Demers 等在《Epidemic Algorithms for Replicated Database Maintenance》（ACM PODC，1987 年）中奠定；弱连接双区写日志与依赖合并由 Douglas B. Terry 等在《Managing Update Conflicts in Bayou, a Weakly Connected Replicated Storage System》（ACM SOSP，1995 年）中提出；CRDT 形式化边界参见 Marc Shapiro 等《Conflict-Free Replicated Data Types》（SSS，2011 年）。
 
-第四部分将剖析页级软件分布式共享内存如何借内存管理单元页保护位拦截远程读写，揭示 `4 KiB` 页粒度引发的伪共享乒乓颠簸，推演惰性释放一致性孪生页与字节差异多写者合并流程，并衔接当代单边远程直接内存访问解聚内存池。
+流行病协议分为谣言传播（rumor mongering，仅对新近活跃更新做轻量随机广播的快速扩散层）与反熵（anti-entropy，后台周期随机配对并比对副本状态以消除残余差异的兜底层）。谣言传播中，刚获新数据的活跃节点随机向同伴推送，一旦发现对方已持有该更新，便按概率 $1/k$ 冷却停传。自适应冷却虽节省带宽，却会留下约 $e^{-k}$ 比例的未感染盲区（$k = 3$ 时约 5%），必须由后台周期反熵兜底以确保最终百分之百收敛。
 
-第五部分将对比网络操作系统与追求单一系统映像的分布式操作系统，审视 LOCUS、Amoeba 与 Sprite 抢占式进程迁移的残余依赖局限，剖析贝尔实验室 Plan 9 的 `9P` 文件协议与进程私有命名空间突破及其向现代容器与集群编排的演进。
-
-读完本小节，读者应当能够推导反熵拉取尾部二次收敛原理，说明 Bayou 回滚重放与依赖检查合并机制并区分两类无冲突复制数据类型；能够手算 Chord 指状表跳点与稳定化步骤，解释 Kademlia 异或对称性与长寿优先 $k$ 桶的作用；能够阐明内容寻址自校验、BitTorrent 选块与畅通博弈及 CDN 回源屏蔽原理；能够分析页级伪共享成因并推演惰性释放一致性孪生差异合并；能够评述单一系统映像与进程迁移局限，说明 Plan 9 命名空间对操作系统容器的启发（正文末尾附有简明参考解答，供学完对照自检）。
-
-## 弱连接复制与反熵
-
-在跨地域无主集群与移动边缘网络中，节点频繁遭遇间歇断联与离线分区，无法依赖同步多数派维持一致。1987 年 Alan Demers 等借鉴传染病动力学提出流行病协议（Epidemic Protocols，亦称流言协议 Gossip Protocols）[^demers-bayou]，令各节点仅凭局部随机挑选同伴交换数据，在无中心协调下将更新扩散至全网。
-
-[^demers-bayou]: 流行病谣言传播与反熵推拉收敛模型由 Alan Demers 等在《Epidemic Algorithms for Replicated Database Maintenance》（ACM PODC，1987 年）中奠定；弱连接乐观复制双区写日志与应用级合并由 Douglas B. Terry 等在《Managing Update Conflicts in Bayou, a Weakly Connected Replicated Storage System》（ACM SOSP，1995 年）中提出；CvRDT 与 CmRDT 形式化边界参见 Marc Shapiro 等《Conflict-Free Replicated Data Types》（SSS，2011 年）。
-
-流行病协议分为谣言传播（Rumor Mongering）与反熵（Anti-Entropy）两层，与 Bayou 乐观复制的协同机理如下图所示。谣言传播用于新更新的快速轻量广播，刚获新数据的节点处于活跃态并随机向同伴推送；一旦发现对方早已持有该更新，便按概率 $1/k$ 停止传播。自适应冷却虽节省带宽，却会留下约 $e^{-k}$ 比例的孤立盲区（$k=3$ 时约 `4%`），因此必须由后台周期配对同步的反熵协议兜底以保证最终一致性活性。
-
-![流行病传播与反熵推拉尾部收敛对比以及 Bayou 弱连接双区写日志机制图。左栏对比带冷却盲区的谣言传播与全覆盖周期反熵，揭示单纯推送在尾部的线性指数拖尾与拉取及双向推拉的二次平方坍缩优势；右栏展示 Bayou 已提交序号前缀与逻辑时钟暂定后缀双区写日志，以及离线并发预约经反熵回滚重放与依赖检查合并的收敛闭环。](fig/gossip_bayou.svg){width=94%}
-
-设全网共 $N$ 台节点，第 $t$ 轮反熵开始时未感染节点占比为 $s_t$。在单纯推送（Push）模式下，$N(1 - s_t)$ 台已感染节点各自随机挑一目标外推，某未感染节点未被任何同伴命中的概率为 $(1 - 1/N)^{N(1-s_t)} \approx e^{-(1-s_t)}$，故 $s_{t+1}^{\text{push}} \approx s_t e^{-(1-s_t)}$。进入收尾期（$s_t \ll 1$）后，绝大多数推送白白撞上已感染同伴，退化为缓慢的线性指数衰减 $s_{t+1}^{\text{push}} \approx s_t / e$，清零长尾需 $O(\ln N)$ 轮。相比之下，拉取（Pull）模式令未感染节点主动随机询问同伴，仅当所挑同伴也未感染（概率 $s_t$）时才继续落空，故精确满足
+反熵的同步方向决定了尾部收敛速度。设全网共 $N$ 台节点，第 $t$ 轮开始时未感染节点占比为 $s_t$。在单纯推送（push）模式下，$N(1 - s_t)$ 台已感染节点各自随机挑一台目标外推，某特定未感染节点未被任何同伴选中的概率为 $(1 - 1/N)^{N(1-s_t)} \approx e^{-(1-s_t)}$，故 $s_{t+1}^{\text{push}} \approx s_t e^{-(1-s_t)}$。进入收尾期（$s_t \ll 1$）后，绝大多数推送徒劳撞上已感染同伴，退化为线性指数衰减 $s_{t+1}^{\text{push}} \approx s_t / e$，清零长尾需 $O(\ln N)$ 轮。相比之下，拉取（pull）模式令未感染节点主动随机询问同伴，仅当所挑同伴也未感染（概率 $s_t$）时才落空，故精确满足：
 $$s_{t+1}^{\text{pull}} = s_t^2$$
-一旦 $s_t \le 1/2$，残余比例即按 $2^{-1} \to 2^{-2} \to 2^{-4} \to 2^{-16}$ 呈二次平方坍缩，尾部仅需 $O(\log \log N)$ 轮！工程中常取双向推拉（Push-Pull），单次握手兼具前期 $O(\log N)$ 指数起步与尾部 $O(\log \log N)$ 极速收尾。
+一旦 $s_t \le 1/2$，残余比例便按 $2^{-1} \to 2^{-2} \to 2^{-4} \to 2^{-16}$ 呈二次平方坍缩，收尾仅需 $O(\log \log N)$ 轮。工程实践普遍采用双向推拉（push-pull）握手，兼具前期指数起步与尾部平方坍缩优势。
 
-面对移动设备离线数小时仍需持续读写的乐观复制（Optimistic Replication）场景，1995 年 Douglas Terry 等设计的 Bayou 系统将副本写日志划分为两区。前半段为已提交前缀（Committed Prefix），由指定的主提交副本（Primary-Commit Replica）按序赋予单调提交序列号 `CSN` 固化全局顺序；后半段为暂定后缀（Tentative Suffix），离线新写入按 `(逻辑时钟, 副本号)` 排在已提交项之后供本地即时读取。收到同伴反熵日志时，副本先回滚（Rollback）暂定状态，再按“先 `CSN`、后逻辑时间戳”确定性重放（Replay）。为避免盲目覆盖，每笔写操作自携依赖检查（Dependency Check）查询与合并过程（Merge Procedure），重放时若前置条件冲突，即刻运行合并过程生成退避更新。
+![流言反熵在收尾期借拉取与双向推拉达成未感染比例的平方坍缩，Bayou 则以双区写日志配依赖检查合并过程消解离线并发写入冲突。](fig/gossip_bayou.svg){width=88%}
 
-此处选取 `256` 节点单源扩散与两台离线笔记本并发预约同一会议室作为示例。之所以选择这两个场景，是因为 `256` 节点足以拉开推送与推拉在长尾阶段的轮数差距，而离线同约同一时段恰好检验无多数派时的应用级冲突消解。如下列 `code/p2p_dos.py` 代码及 `code/test.py` 所示，第 `10` 轮时单纯推送仍残余 `12.1%` 未同步（全覆盖均值 `14.60` 轮），双向推拉已降至 $2.46 \times 10^{-23}$（均值 `7.55` 轮）；Alice 与 Bob 离线同约 `R101` 的 `14_00` 时段后，成对反熵即一致收敛为 Alice 占 `14_00`、Bob 退避至备选槽 `16_00`，随后经主副本固化 `CSN` 而零预约丢失。
+面对移动终端离线期间仍需读写的场景，1995 年 Douglas Terry 等在 Bayou 系统中创立了乐观复制（optimistic replication，允许副本断网时先行接受本地更新、事后异步交换日志并消解冲突的复制范式）。Bayou 将副本写日志划分为两段：前半段为已提交前缀（committed prefix），由主提交副本（primary-commit replica）按序赋予单调递增的提交序列号（commit sequence number，简称 CSN）固化全局顺序；后半段为暂定后缀（tentative suffix），离线新写入按逻辑时钟与副本号全序排在已提交项之后供本地即时读取。成对反熵时，副本先回滚暂定状态，再按“先提交序列号、后逻辑时间戳”确定性重放。每笔写操作自携依赖检查（dependency check，核验前置条件是否成立的查询）与合并过程（merge procedure，冲突时计算退避写入的应用逻辑），防止并发更新盲目覆盖。
+
+在 256 节点单源扩散实验中，第 10 轮单纯推送仍残余 12.1% 节点未同步（全覆盖均值 14.60 轮），双向推拉残余率已降至 $2.46 \times 10^{-23}$（均值 7.55 轮）。当离线笔记本 Alice 与 Bob 并发预约会议室 R101 的 14:00 时段（备选分别为 15:00 与 16:00）时，两机成对反熵重放即确定性地令 Alice 占用 14:00、令依赖检查失配的 Bob 自动退避至 16:00，随后经主副本固化提交序列号而零预约丢失。
 
 ```python
 def anti_entropy_theory_trace(num_nodes, rounds, mode="push-pull"):
@@ -75,21 +63,21 @@ def anti_entropy_theory_trace(num_nodes, rounds, mode="push-pull"):
                 self._apply_entry(entry)
 ```
 
-针对百万键中仅有 $d \ll K$ 处变动的静态库对账，第 4.3.6 节的 Merkle 哈希树自根向下仅展开失配分支，将比对开销压至 $O(d \log_2 K)$。而在数据结构冲突消解层，第 4.3.2 节的无冲突复制数据类型（CRDT）分为两条对偶路线，基于状态的收敛型 CvRDT 传输状态（或增量 Delta 状态），依托满足交换、结合与幂等三律的并半格算子直接在可丢包重复的反熵通道上收敛；基于操作的可交换 CmRDT 仅广播非幂等的紧凑更新指令（如加 `5`），故要求底层消息通道必须保障精确一次去重与因果顺序交付。
+针对总键数 $K$ 中仅有 $d \ll K$ 处变动的静态库对账，第 4.3.6 节的默克尔哈希树（Merkle tree）自根向下仅展开哈希失配分支，将比对开销压至 $O(d \log_2 K)$（64 键改 1 键仅需 13 次哈希比对）。在数据结构冲突消解层，第 4.3.2 节的无冲突复制数据类型（conflict-free replicated data type，简称 CRDT）分为两脉：基于状态的收敛型无冲突复制数据类型（state-based convergent replicated data type，简称 CvRDT）依托满足交换、结合与幂等三律的并半格算子，可直接在丢包重复的反熵通道上收敛；基于操作的可交换无冲突复制数据类型（operation-based commutative replicated data type，简称 CmRDT）广播非幂等的紧凑指令，要求底层通道必须提供精确一次去重与因果顺序交付。
 
-## 对等网络与分布式哈希表
+## 结构化分布式哈希表与异或路由
 
-当广域网内数百万台高频上下线的对等节点分散托管海量数据时，如何在无中心目录的前提下快速定位目标键，推动对等覆盖网（P2P Overlay）从非结构化洪泛演进至结构化分布式哈希表。早期 Napster 依赖中心目录索引而存在单点脆弱性；纯去中心化的 Gnutella 改用非结构化覆盖网（Unstructured Overlay），新节点与随机在线邻居建连成任意图（后期虽引入高带宽超级节点 Super-Peers 做局部索引汇聚），虽支持灵活的模糊关键词检索，却只能靠限制生存跳数 `TTL` 的泛洪广播（Flooding）或随机游走寻路，既酿成 $O(N)$ 报文风暴，又无法保证定能搜到 `TTL` 半径外的稀有冷门项。
+在数百万台自治主机间定位目标数据推动了对等覆盖网的演进。早期 Napster 依赖中心目录索引而存在单点脆弱性；纯去中心化的 Gnutella 改用非结构化覆盖网（unstructured overlay，节点随机建连而不按标识符约束拓扑的网络），虽支持模糊关键词搜索，却只能靠附加生存跳数（time to live，简称 TTL，限制最大转发跳数的计数器）的泛洪广播寻路，既激起 $O(N)$ 冗余报文风暴，又无法触达生存跳数半径外的稀有冷门资源。
 
-2001 年兴起的分布式哈希表（Distributed Hash Table，简称 DHT）[^chord-kademlia] 确立了结构化覆盖网范式。不同于第 4.3.6 节机房内每台机器缓存全网 $O(N)$ 路由表以单跳直达的一致性哈希，广域 DHT 令每台节点仅维护 $O(\log N)$ 个按几何跨度分布的邻居，在高频扰动下以 $O(\log N)$ 跳确定性定位任意扁平键。
+2001 年兴起的分布式哈希表（distributed hash table，简称 DHT，按确定性数学映射切分扁平键空间并靠局部几何邻居实现高效路由的结构化覆盖网）[^439-chord-kademlia] 破解了这一难题。不同于机房内缓存全网 $O(N)$ 路由表实现单跳直达的一致性哈希，广域分布式哈希表令每台节点仅维护 $O(\log N)$ 个指数跨度邻居，在持续节点扰动下以 $O(\log N)$ 跳确定性定位任意键。
 
-[^chord-kademlia]: Chord 指状表路由与环稳定化由 Ion Stoica、Robert Morris、David Karger、M. Frans Kaashoek 与 Hari Balakrishnan 在《Chord, A Scalable Peer-to-peer Lookup Service for Internet Applications》（ACM SIGCOMM，2001 年）中提出；Kademlia 异或度量与长寿 $k$ 桶体系由 Petar Maymounkov 与 David Mazières 在《Kademlia, A Peer-to-peer Information System Based on the XOR Metric》（IPTPS，2002 年）中确立。
+[^439-chord-kademlia]: Chord 指状表与环稳定化由 Ion Stoica 等在《Chord: A Scalable Peer-to-peer Lookup Service for Internet Applications》（ACM SIGCOMM，2001 年）中提出；Kademlia 异或度量与长寿路由桶由 Petar Maymounkov 与 David Mazières 在《Kademlia: A Peer-to-peer Information System Based on the XOR Metric》（IPTPS，2002 年）中确立。
 
-Ion Stoica 等提出的 Chord 将节点与键哈希至模 $2^m$ 顺时针圆环，键 $k$ 归属顺时针首台存活节点 $\text{successor}(k)$，如后图左栏所示。节点 $n$ 维护长度为 $m$ 的指状表（Finger Table），第 $i$ 槽（$0 \le i < m$）记录跨出 $2^i$ 步处的后继 $\text{finger}[i] = \text{successor}((n + 2^i) \bmod 2^m)$。查找不在 `(n, n.successor]` 内的键 $k$ 时，节点自顶向下挑出严格位于 `(n, k)` 内的最远指状表跳点转发；因跨度按 $2$ 的幂倍增，每跳至少折半剩余顺时针环距，均匀分布下平均路由转发跳数仅为 $\frac{1}{2} \log_2 N$。应对并发上下线时，Chord 将负责正确性的单步后继链（配 $O(\log N)$ 长度后继列表防连环掉线）与负责加速的指状表解耦，新节点查出自身后继即可挂载，后台周期运行 `stabilize()` 向后继核验其前驱并借 `notify()` 闭合双向环，再由 `fix_fingers()` 异步刷新跳板。
+Chord 将节点与键统一哈希至模 $2^m$ 顺时针整数圆环，键 $k$ 归属顺时针首台存活节点 $\text{successor}(k)$。节点 $n$ 维护长度为 $m$ 的指状路由表（finger table），第 $i$ 槽（$0 \le i < m$）记录跨出 $2^i$ 步处的后继 $\text{finger}[i] = \text{successor}((n + 2^i) \bmod 2^m)$。查找未落在紧邻区间 $(n, n.\text{successor}]$ 内的键 $k$ 时，节点自最高跨度向下挑出严格位于顺时针开区间 $(n, k)$ 内的最远存活跳点转发。因跨度按 2 的幂倍增，每跳至少折半剩余环距，期望转发跳数仅为 $\frac{1}{2} \log_2 N$。
 
-![Chord 指状表倍增跳路由与环稳定化对比 Kademlia 异或前缀树与长寿优先 k 桶架构图。左栏在模 64 环上展示节点 4 的指状表与查键 54 经 4 到 38 再到 48 返回后继 56 的两跳路径及稳定化闭环；右栏展示 Kademlia 对称异或度量、前缀树拆桶、队首保留老节点的抗冲刷 k 桶与迭代并行查找。](fig/chord_kademlia.svg){width=94%}
+![非结构化覆盖网依赖限跳泛洪广播易引发报文风暴与远端盲区，结构化 Chord 环利用倍增跨度指状路由表将寻址收敛至对数跳数。](fig/flooding_vs_chord.svg){width=88%}
 
-此处选取 `6` 位空间（模 `64`）上的 `7` 节点 Chord 环 `{4, 14, 21, 32, 38, 48, 56}` 以及 `10` 位空间上的 `64` 节点动态入网环作为示例。之所以选择这一小一大两组环参数，是因为 `6` 位小环便于手算核验指状表与跨半环跳点，而 `64` 节点环能定量验证稳定化后的平均跳数与对数理论值的吻合度。小环上节点 `4` 的指状表为 `[14, 14, 14, 14, 21, 38]`，查键 `54` 时先经 `finger[5]` 跨半环跳至 `38`，再跳至 `48`，由 `48` 确认 `54` 落在 `(48, 56]` 内直接返回后继 `56`（共 `2` 跳路由转发）。如下列 `code/p2p_dos.py` 代码所示，`code/test.py` 在 `64` 节点动态入网稳定化后测得环链百分之百闭合，全环查询平均转发跳数为 `2.86` 跳（最大 `5` 跳），紧贴 $\frac{1}{2} \log_2 64 = 3.0$。
+为抵御并发上下线扰动，Chord 将保障正确性的单步后继链（配 $O(\log N)$ 后继列表防相邻连环掉线）与负责加速的指状表解耦：新节点查出自身后继即可入环，后台周期运行 `stabilize()` 核验后继的前驱指针并借 `notify()` 闭合双向环链，再由 `fix_fingers()` 异步刷新倍增跳板。在模 64 环的 7 节点集合 4、14、21、32、38、48、56 上，节点 4 的指状表依次指向 14、14、14、14、21、38，查键 54 时跨半环跳至 38 再跳至 48，由 48 直接返回后继 56（仅 2 跳）；在 10 位空间 64 节点动态入网稳定化实验中，环链百分之百闭合，全环查询平均 2.86 跳（最大 5 跳），紧贴理论值 $\frac{1}{2} \log_2 64 = 3.0$。
 
 ```python
     def closest_preceding_node(self, key, directory):
@@ -128,19 +116,21 @@ Ion Stoica 等提出的 Chord 将节点与键哈希至模 $2^m$ 顺时针圆环�
         succ.notify(self.node_id)
 ```
 
-在 BitTorrent 主线 DHT、IPFS 与第 4.3.10 节以太坊节点发现层中广泛落地的 Kademlia（见前图右栏）进一步将 `160` 位标识符距离定义为按位异或 $d(x, y) = x \oplus y$。异或度量满足非负同一性、三角不等式（由按位恒等式 $x \oplus z = (x \oplus y) \oplus (y \oplus z) \le (x \oplus y) + (y \oplus z)$ 直接导出）、单向性（给定起点与非零距离至多对应唯一目标点）以及 Chord 单向环所欠缺的严格对称性 $d(x, y) = d(y, x)$，使节点能从任意入站业务报文中零额外探测开销地顺带刷新发送方路由。Kademlia 按异或最高位将二进制前缀树拆为最多 `160` 个容量上限为 $k$（常取 `20`）的 $k$ 桶（$k$-bucket），桶内按最近活跃时间排序，队首存放最早认识的老节点。桶满遇到新节点时先 `PING` 队首老节点，老节点存活则直接拒收新客；这顺应了 P2P 节点剩余在线时长服从重尾帕累托分布（已在线越久继续存活率越高）的规律，兼顾降抖动与抗女巫节点冲刷，配合每轮并发询问 $\alpha = 3$ 个最近节点的迭代并行查找规避了单点死节点超时。
+在 BitTorrent 主线网络、星际文件系统与以太坊节点发现层广泛部署的 Kademlia 将 160 位标识符距离定义为按位异或（exclusive OR，简称 XOR）整数值 $d(x, y) = x \oplus y$。异或度量兼具四项关键几何性质：其一是非负同一性，仅当 $x = y$ 时距离为零；其二是三角不等式，由按位恒等式 $x \oplus z = (x \oplus y) \oplus (y \oplus z) \le (x \oplus y) + (y \oplus z)$ 直接保证，使沿短距离多跳逼近不会绕远；其三是单向唯一性，从任意起点 $x$ 出发给定非零距离 $\Delta$，全空间仅存在唯一目标点 $y = x \oplus \Delta$，从而保证不同查询路径在接近同一目标键时必然汇聚到同一批候选节点上，便于沿途做热点缓存；其四是 Chord 顺时针单向环距所欠缺的严格对称性 $d(x, y) = d(y, x)$。在单向环上，节点 A 顺时针紧邻节点 B 意味着节点 B 必须绕环近一整圈才能抵达节点 A，入站请求的发送方对接收方的指状表几乎毫无价值；而在对称异或空间中，任何发来查询或响应报文的远端节点与本机距离完全对等，接收方无需额外发送心跳探测包即可从正常业务报文中顺带刷新对应区间的路由状态。
 
-## 对等存储与内容分发
+![Kademlia 按异或距离前缀树切分路由桶并在桶满时优先保留长寿老节点，结合多路并发迭代询问规避死节点超时。](fig/kademlia_xor.svg){width=88%}
 
-定位数据归属后，大规模分发还须解决源站失联、恶意块投毒与带宽激励难题。传统基于位置的寻址绑定特定服务器路径，源站宕机即失效且无法从邻近对等方安全拉取。以 Git、星际文件系统（IPFS）和 BitTorrent 校验层为代表的内容寻址存储（Content-Addressed Storage，简称 CAS）[^bittorrent-ipfs] 对不可变数据块求取密码学哈希作为唯一内容标识符 `CID`，自底向上组织为有向无环 Merkle 图（Merkle DAG，见后图左栏）。凭借根 `CID`，客户端可从任意不可信节点多源拉块并逐块哈希自校验防篡改，跨版本相同子块自动共享物理存储去重，并通过在 Kademlia DHT 发布 `CID` 提供者记录实现位置与内容彻底解耦。
+Kademlia 将 160 位标识符视为满二叉树叶节点，两节点共享的高位前缀越长，异或最高有效位越低、几何距离越近。每个节点以自身为视点将全树由远及近拆为最多 160 个容量上限为 $k$（工程常取 20）的 $k$ 桶：涵盖半个地址空间的异或远邻子树合并放入单个桶内，越靠近本机的近邻子树则拆分得越精细，确保节点对周围紧邻区域拥有最完整的拓扑视野。桶内节点按最近通信活跃时序排列，队首保留最早认识的老节点，队尾存放新近活跃节点。桶满遇到新节点报文时，系统绝不按照传统缓存那样淘汰老条目，而是先向队首老节点发送探活报文，只要老节点在线响应便将其移至队尾并直接拒收新客。这一策略深刻契合了广域对等网测量揭示的重尾帕累托存活分布：一台家庭主机已连续在线的时长越久，它在未来一小时继续存活的条件概率就远高于刚上线的新节点。优先保留长寿老节点既大幅压低了路由表抖动，又阻止了攻击者短期内伪造海量女巫新身份冲刷篡改诚实节点的路由桶。在此基础上，查找过程采用发起方主导的迭代并发渐近查询：每轮从本地已知最近候选中挑出 $\alpha = 3$ 个节点并发发送查询报文，只要任一存活节点率先返回异或更近的邻居列表便可立即推进下一轮询问，彻底规避了递归转发链路上单台死节点离线造成的数秒钟超时阻塞。
 
-[^bittorrent-ipfs]: BitTorrent 稀缺优先与一报还一报博弈机制由 Bram Cohen 在《Incentives Build Robustness in BitTorrent》（P2PEcon，2003 年）中提出；内容寻址文件系统参见 Juan Benet《IPFS, Content Addressed, Versioned, P2P File System》（2014 年）；商业边缘分发架构参见 Erik Nygren 等《The Akamai Network》（ACM SIGOPS OSR，2010 年）。
+## 内容寻址分发、博弈激励与内网穿透
 
-![内容寻址 Merkle DAG、BitTorrent 博弈激励与托管式分层 CDN 架构图。左栏展示基于密码学哈希的内容标识自校验去重图，以及 BitTorrent 稀缺优先选块与一报还一报畅通激励闭环；右栏展示托管式 CDN 借地理域名解析与 BGP 任播就近接入城域边缘，并通过并发请求合并与二级回源护盾保护源站的体系。](fig/cas_bittorrent.svg){width=94%}
+查出持有资源的节点后，广域内容分发还须克服恶意脏块投毒、自私节点只下不传以及家庭内网网关阻断入站连接三道障碍。传统位置寻址绑定特定服务器路径，源站宕机即失效且无法校验第三方镜像。以 Git、星际文件系统（InterPlanetary File System，简称 IPFS）与 BitTorrent 校验层为代表的内容寻址存储（content-addressed storage，简称 CAS，直接以数据块密码学哈希摘要作为唯一检索键的存储体系）[^439-bittorrent-ipfs] 对不可变数据块求哈希生成内容标识符（content identifier，简称 CID），逐层向上组织为有向无环默克尔图（Merkle directed acyclic graph，简称 Merkle DAG）。客户端凭可信根标识符即可从任意陌生节点多源拉块并原地哈希自校验防投毒，跨版本相同子块自动共享物理存储去重，并在分布式哈希表发布提供者记录实现内容与位置解耦。
 
-在万级下载者组成的 BitTorrent 机群（Swarm）中，文件切为 `256 KiB` 至 `4 MiB` 分片（Piece）。为避免初始做种者离线导致缺失块饿死，选块策略按三阶段推进，新入网空手节点用随机首块（Random-First）尽快拼成首个可交易分片，稳态期切换为稀缺优先（Rarest-First）优先拉取邻居中副本数最少的分片以最大化全群多样性，仅剩最后数块时进入收尾模式（Endgame）向全邻居广播请求并在首包到达后发 `CANCEL` 消除慢尾。为遏制只下不传的搭便车行为（Free-Riding），节点默认阻塞上传，每 `10` 秒按相连同伴向本机贡献的实测下载速率降序挑选前 `4` 名设为常规畅通（Unchoke）实施一报还一报（Tit-for-Tat）互惠上传；同时每 `30` 秒随机轮换 `1` 个乐观畅通（Optimistic Unchoke）槽位，既发掘潜在更快伙伴又扶持新入网节点获取首块。
+[^439-bittorrent-ipfs]: BitTorrent 稀缺优先与互惠博弈由 Bram Cohen 在《Incentives Build Robustness in BitTorrent》（P2PEcon，2003 年）中提出；内容寻址文件系统参见 Juan Benet《IPFS》（2014 年）；内网穿透参见 RFC 5389（STUN）、RFC 5766（TURN）与 RFC 8445（ICE）；边缘分发参见 Erik Nygren 等《The Akamai Network》（ACM SIGOPS OSR，2010 年）。
 
-此处选取 `64` 键单点变更的 Merkle 树对账以及 `6` 个邻居分片位图与上传速率集合作为示例。之所以选择该参数组合，是因为 `6` 层完全二叉哈希树能直观对比对数增量比对与全表扫描的开销，而含零上传者与新手的速率样本能完整覆盖 `4 + 1` 畅通规则。如下列 `code/p2p_dos.py` 代码及 `code/test.py` 所示，`64` 键改 `1` 键仅比对 `13` 次哈希（$1 + 2\log_2 64$）即捕获差异叶 `19`；`select_rarest_piece` 选中唯一单副本分片 `4`；`tit_for_tat_unchoke` 畅通前 `4` 名协作同伴与新手 `P_newcomer`，精准屏蔽零上传节点 `P_freerider`。
+在万级下载者组成的 BitTorrent 机群中，文件被切为 256 KiB 至 4 MiB 分片。选块状态机分三阶段推进：空手新节点先用随机首块策略速获首个可交易筹码；稳态期切换为最稀缺优先（rarest-first），优先请求相连邻居中副本数最少的分片，防止初始做种者离线导致末块饿死；仅剩最后数块时进入收尾模式向全邻居并发请求，首块到达即发取消报文消除慢尾。为遏制只下不传的搭便车行为（free-riding），节点默认阻塞上传，每 10 秒按相连同伴向本机贡献的实测下载速率降序挑选前 4 名设为常规畅通实施一报还一报（tit-for-tat）互惠供血；每 30 秒额外随机轮换 1 个乐观畅通槽位，既发掘潜在高速伙伴又扶持新入网节点获取首块。下列实现中，`select_rarest_piece` 在多邻居位图中精准挑出单副本孤本分片 4，`tit_for_tat_unchoke` 畅通前 4 名积极贡献者与新手节点并屏蔽零上传搭便车节点。
+
+![BitTorrent 通过密码学哈希校验保障多源分片完整性，结合最稀缺优先选块与一报还一报畅通博弈维持机群自供血均衡。](fig/bittorrent_game.svg){width=88%}
 
 ```python
 def select_rarest_piece(local_have, peer_bitfields):
@@ -167,21 +157,21 @@ def tit_for_tat_unchoke(upload_rates_from_peers, regular_slots=4, optimistic_pee
     return unchoked
 ```
 
-面对要求百毫秒首包服务等级协议的商业网页与低延迟点播，住宅对等节点的上行限速与冷门时段缺种使其难以胜任，主流流量由托管式内容分发网络（CDN，见前图右栏）承载。CDN 借助地理域名系统（GeoDNS）扩展客户端子网（ECS）调度或边界网关协议任播（BGP Anycast），将用户引流至最近的城域边缘接入点（Edge PoPs，命中率常超 `90%`）；突发热点未命中时边缘节点执行并发请求合并（Request Coalescing）仅发单笔回源，再经区域二级回源护盾（L2 Origin Shield）汇聚过滤，保护第 4.3.8 节中心源站免遭流量洪峰冲击。
+在链路建立层，绝大多数家庭与移动终端位于网络地址转换（network address translation，简称 NAT，将私有内网端点动态重写为运营商公网地址与端口并默认丢弃未知外部入站报文的网关机制）之后。由于两侧网关的状态防火墙只放行内网主机主动外发会话所对应的响应包，两台内网对等主机若直接向对方发起连接请求都会在对方网关边界处碰壁。工程上依靠交互式连接建立框架（Interactive Connectivity Establishment，简称 ICE，统筹收集本地网卡地址、公网反射地址与中继地址并按延迟优先级并发探活以选出最优通路的协商标准），协同会话穿透实用工具（Session Traversal Utilities for NAT，简称 STUN，部署于公网、将客户端探测包经网关改写后的公网源地址与端口原样回告给内网终端的轻量反射服务）与中继穿透工具（Traversal Using Relays around NAT，简称 TURN，在直连打洞失败时由公网服务器双向代转有效载荷的保底中继协议）完成端到端建连。
 
-## 分布式共享内存
+打洞能否建立零中转直连，取决于两侧网关的端口分配行为。对于常见的圆锥型映射网关，同一个内网套接字无论发往哪台外部主机，网关都为其复用同一个固定的公网映射端口：两侧节点先向公网 STUN 服务探明各自的公网映射端点，经信令通道借 ICE 互换候选列表后，在同一时刻主动向对方的公网映射端点连续发送用户数据报协议（UDP）打洞包。节点 A 发出的首个探测包即便在抵达网关 B 时因对方状态表尚未就绪而被丢弃，也已经在本地网关 A 的连接追踪表里登记了“允许对端公网端点回包入境”的放行针孔；紧接着节点 B 发往网关 A 公网端口的探测包便被网关 A 当作合法响应包顺利放行入境，反向路径同理打通，一条绕开任何中心服务器的端到端高速直连通道由此确立。反之，若两侧均处在企业防火墙或蜂窝移动网常见的对称型映射网关之下，同一内网套接字每访问一个新的外部目标地址和端口，网关都会随机分配一个全新的公网源端口，致使节点向 STUN 服务器测得的公网端口号在发往对等同伴时不再成立；此时端口预测失效，ICE 连通性检查便自动平滑回退至 TURN 公网中继转发以兜底保障可达性。对于要求百毫秒内首包响应的商业网页加速与直播点播，家庭节点上行带宽抖动、冷门时段缺种与对称网关中继开销使其难以独立兑现严苛的服务等级协议，工业界遂结合托管式内容分发网络（content delivery network，简称 CDN），前端借地理域名系统（geographic Domain Name System，简称 GeoDNS）客户端子网调度或边界网关协议任播（Border Gateway Protocol anycast，简称 BGP Anycast）将请求就近引流至缓存命中率逾 90% 的城域边缘节点，突发热点未命中时通过边缘并发请求合并仅向上游发出单笔回源，再经区域二级回源护盾汇聚过滤，与客户端对等分发形成优势互补。
 
-与显式收发报文的远程调用不同，分布式共享内存（Distributed Shared Memory，简称 DSM）试图在物理内存隔离的多台 CPU 主机上模拟统一虚拟地址空间[^ivy-treadmarks]。1986 年 Kai Li 与 Paul Hudak 设计的 IVY 开创了页级软件 DSM，直接利用处理器内存管理单元（MMU）页访问权限位（第 4.1.9 节）在 `4 KiB` 虚拟页上运行“单写者多读者”写失效协议。读本地 `Invalid` 页触发缺页异常拉取整页并置双方为 `Read-Only`；写 `Read-Only` 页触发写保护陷入，跨网作废其余全部只读副本后方升为排他 `Read-Write`。
+![内网对等节点借助 STUN 探测与 ICE 协同并发发包穿透圆锥型网关状态表建立直连，并在双侧对称映射场景下回退至 TURN 中继转发。](fig/nat_traversal.svg){width=88%}
 
-[^ivy-treadmarks]: 页级软件共享内存开创系统 IVY 由 Kai Li 与 Paul Hudak 在《Memory Coherence in Shared Virtual Memory Systems》（ACM TOCS，1989 年，初版 SOSP 1986 年）中提出；惰性释放一致性由 Pete Keleher、Alan L. Cox 与 Willy Zwaenepoel 在《Lazy Release Consistency for Software Distributed Shared Memory》（ISCA，1992 年）中奠定，多写者系统 TreadMarks 由 Cristiana Amza 等（OSDI，1996 年）实现；单边 RDMA 远程内存参见 Aleksandar Dragojević 等《FaRM》（USENIX NSDI，2014 年）。
+## 分布式共享内存与惰性释放一致性
 
-IVY 虽严守顺序一致性，却因粒度从第 3.3.3 节硬件缓存行 `64 B` 放大 `64` 倍至 `4 KiB` 页而深陷伪共享（False Sharing）泥潭，如后图左栏所示。当节点 `0` 与节点 `1` 并发更新落入同一 `4 KiB` 页内互不相交的数组切片（如 `0..3` 与 `8..11`）时，整张 `4 KiB` 页面在微秒或毫秒级网络上来回作废抢夺，形成剧烈的跨网乒乓颠簸。
+转向高速互联机房内部，分布式共享内存（distributed shared memory，简称 DSM，在无物理共享主存的多台独立主机上借虚拟内存陷阱模拟统一全局地址空间的运行时抽象）[^439-ivy-treadmarks] 曾试图让多线程共享内存程序无需改写即可跨机运行。1986 年 Kai Li 与 Paul Hudak 设计的 IVY 利用处理器内存管理单元（memory management unit，简称 MMU）页保护位，在 4 KiB 虚拟页上运行“单写者、多读者”写失效协议：读本地失效页触发缺页拉取整页并置双方为只读；写只读页触发写保护陷入，跨网作废其余全部只读副本后方升为排他读写。
 
-![页级软件 DSM 伪共享颠簸对比惰性释放一致性孪生差异合并及分布式操作系统演进图。左栏对比单写者整页乒乓与 TreadMarks 首写建孪生页、释放提字节差异、缺页按因果序合并的多写者机制；右栏对比网络操作系统与早期内核级单一系统映像局限，展示 Plan 9 统一 9P 文件协议与进程私有命名空间及其向现代容器与云编排的演进。](fig/dsm_ssi_plan9.svg){width=94%}
+[^439-ivy-treadmarks]: 页级软件共享内存系统 IVY 由 Kai Li 与 Paul Hudak 在《Memory Coherence in Shared Virtual Memory Systems》（ACM TOCS，1989 年）中提出；惰性释放一致性由 Pete Keleher 等在《Lazy Release Consistency for Software Distributed Shared Memory》（ISCA，1992 年）中奠定，孪生页差异合并系统 TreadMarks 由 Cristiana Amza 等（USENIX OSDI，1996 年）实现；单边 RDMA 远程内存参见《FaRM》（USENIX NSDI，2014 年）。
 
-破解伪共享依靠一致性松绑与多写者协议双管齐下。Munin 系统率先引入释放一致性（Release Consistency，简称 RC），允许普通读写在临界区内本地缓冲，仅在同步释放点刷新全局可见性，但急切释放（Eager RC）在 `release()` 时向全网广播仍会产生大量无关失效报文。1992 年 Pete Keleher 等进一步提出惰性释放一致性（Lazy Release Consistency，简称 LRC），在 `release()` 释放锁时不发任何网络包，仅推迟到下一持锁者执行 `acquire()` 接过锁所有权时，才沿先行发生因果链单点附带轻量写通告（Write Notices，仅指明被改页面与向量时间区间）将受影响页标为失效。在此之上，Cristiana Amza 等在 TreadMarks 系统中引入孪生页与差异合并（Twin-and-Diff）多写者协议。各节点首次写共享页时在本地拷贝一份干净孪生页 `Twin` 并放开本地写保护，后续同步点前的所有写入均在本地零通信全速执行；释放同步时将脏页与 `Twin` 异或提取出实际改动偏移的紧凑差异记录 `Diff` 并销毁 `Twin`；下游节点缺页时按向量时钟因果序依次拉取并叠加多方 `Diff`，无损融合同页并发修改。
+IVY 虽严守顺序一致性，却因一致性粒度从 64 B 硬件缓存行放大 64 倍至 4 KiB 虚拟页而深陷伪共享（false sharing，不同节点并发读写逻辑无交集但同处一页的变量导致整页跨网反复作废抢夺的颠簸现象）。当节点 0 与节点 1 循环更新同一 4 KiB 页内互不相交的偏移区间 0..3 与 8..11 时，单写者协议在 50 轮交替更新中会触发 100 次整页跨网乒乓传输。
 
-此处选取两台节点在同一张 `16` 字共享页的无交集偏移区间（`0..3` 与 `8..11`）各执行 `50` 次循环更新作为示例。之所以选择同页分离偏移循环写负载，是因为它精准复现了单写者整页乒乓，同时能检验孪生差异机制零循环内通信与无损合并的全过程。如下列 `code/p2p_dos.py` 代码及 `code/test.py` 所示，单写者顺序一致协议触发了 `100` 次整页跨网迁移，而 `LRCNode` 在 `50` 步循环内零网络通信，仅靠两次锁交接合并差异即同时保全两侧切片结果。受制于透明缺页掩盖的 $10^4$ 倍网络延迟悬崖与单机崩溃连带失效，传统以太网透明页级 DSM 未成主流，但其思想在当代第 4.2.5 节微秒级单边远程直接内存访问（RDMA）与 CXL 互连时代重获新生，演进为显式区分本地与远程指针亲和性的分区全局地址空间（PGAS，如 NVSHMEM）以及云机房单边直访解聚内存池（Disaggregated Memory，如 FaRM、LegoOS）。
+化解页级伪共享依靠释放一致性（release consistency，简称 RC，把普通内存读写与同步锁操作区分开来、仅要求共享修改在锁释放并被下一持锁者获取后对外可见的弱内存模型）的演进与同页多写者合并。早期急切释放协议在解锁瞬间向全网所有缓存该页的节点广播失效或更新，仍会打扰当前无需访问该数据的旁观主机。1992 年 Pete Keleher 等提出惰性释放一致性（lazy release consistency，简称 LRC），规定线程执行 `release()` 释放锁时不发送任何网络报文，把每个节点的执行历史按同步操作切分为连续的逻辑时间区间，仅推迟到下一持锁者执行 `acquire_from()` 接过锁所有权时，才沿先行发生因果链单点捎带该持锁者尚未见过的轻量写通告（仅记录被改页面编号与向量时钟标签），将本地对应虚拟页标记为失效。1996 年 Cristiana Amza 等在 TreadMarks 系统中进一步引入孪生页与字节差异合并（twin-and-diff）多写者协议，允许两台或多台主机在同一时段并发写入同一张 4 KiB 虚拟页：各节点首次写共享干净页触发写保护异常时，运行时先在本地内存分配并复制一份一模一样的原始干净副本称为孪生页（twin），随即解除本地页表写保护，使得后续直至同步释放点之前的全部循环写入均按单机主存原生速度原地完成且零网络交互；到达同步点时，运行时将当前脏页与孪生页逐字比对，仅把真正发生改动的偏移与新值提取为紧凑的字节差异记录（diff）封存进本地日志，随即释放孪生页空间；当下游节点获取锁收到写通告并在随后读取该页触发缺页时，才按向量时钟记录的偏序因果关系按需拉取各方差异记录依次叠加重放。凭借下列 `LRCNode` 实现，前述 50 轮同页分离切片循环期间的跨网整页迁移从 100 次彻底清零，仅靠两次锁交接传递紧凑差异字典即无损融合了两侧的计算切片。受制于普通指针解引用背后隐藏的万倍网络延迟悬崖（本地主存百纳秒对比以太网缺页毫秒级延迟）以及单台持有脏差异节点崩溃引发的全程序连带失效，传统以太网透明页级共享内存未能取代消息传递成为通用集群主流；然而其核心机制在当代第 4.2.5 节微秒级单边远程直接内存访问（remote direct memory access，简称 RDMA）与计算快速链路（Compute Express Link，简称 CXL）时代重获新生，一方面演进为在编程语言与接口层显式暴露本地与远端内存亲和性的分区全局地址空间（partitioned global address space，简称 PGAS，典型代表如支撑多卡大模型张量通信的 NVSHMEM），另一方面催生了云机房把计算节点与大容量内存池解耦池化的解聚内存架构（如 FaRM 与 LegoOS）。
 
 ```python
     def write_word(self, offset, value):
@@ -208,15 +198,15 @@ IVY 虽严守顺序一致性，却因粒度从第 3.3.3 节硬件缓存行 `64 B
         return record
 ```
 
-## 分布式操作系统
+## 从单一系统映像到命名空间与集群内核
 
-将跨机透明思想推至内核层，系统软件分为暴露独立主机边界（如显式 `ssh`/`scp`）的网络操作系统（NOS）与力图把整座集群伪装为单台虚拟分时大型机、围绕访问、位置、迁移、复制、并发与故障六维透明目标呈现单一系统映像（Single-System Image，简称 SSI）的分布式操作系统（DOS，见前图右栏）[^plan9-dos]。二十世纪八十年代涌现出三套内核级 SSI 先驱，LOCUS 在内核内建位置透明复制文件树；Amoeba 结合第 4.1.14 节微内核与 `256` 位密码学访问权牌（Capability）统管共享处理器池；Sprite 支持抢占式透明进程迁移（Process Migration），在空闲邻居工作站主人归来时冻结客居进程并将脏页、描述符与信号上下文迁回主节点（Home Node），但也暴露出致命的残余依赖（Residual Dependencies），即迁走进程的进程号、信号与终端调用仍须跨网回调主节点，主节点一旦死机便连带崩溃，且内核新增子系统状态令迁移序列化极度脆弱。
+将跨机透明构想推至内核层，系统软件分化为显式暴露独立主机边界的网络操作系统（network operating system，简称 NOS）与力图把整座机群伪装成单台分时大型机、在访问、位置、迁移、复制、并发与故障六维呈现单一系统映像（single-system image，简称 SSI）的分布式操作系统（distributed operating system，简称 DOS）[^439-plan9-dos]。二十世纪八十年代涌现出三套先驱系统：LOCUS 内建位置透明复制文件树；Amoeba 以微内核配 256 位密码学权牌统管处理器池；Sprite 实现了抢占式透明进程迁移（process migration），能在空闲邻居工作站主人归来时将客居进程脏页与上下文冻结迁回主节点。然而透明进程迁移暴露出致命的残余依赖（residual dependencies）：外迁进程的进程号路由、信号投递与终端读写仍须跨网回调原主节点，主节点一旦宕机客居进程便连带崩溃，且内核每新增子系统状态都令迁移序列化极度脆弱，印证了 Jim Waldo 关于网络延迟悬崖与独立局部故障不可靠内核透明抹平的论断。
 
-[^plan9-dos]: 内核级透明系统参见 Gerald Popek 等《LOCUS》（ACM SOSP，1981 年）、John K. Ousterhout 等《The Sprite Network Operating System》（IEEE Computer，1988 年）与 Andrew S. Tanenbaum 等《Amoeba》（CACM，1990 年）；`9P` 协议与进程私有命名空间由 Rob Pike、Dave Presotto、Ken Thompson 等在《Plan 9 from Bell Labs》（Computing Systems，1995 年）中奠定；跨网透明性反思参见 Jim Waldo 等《A Note on Distributed Computing》（1994 年）。
+[^439-plan9-dos]: 单系统映像与进程迁移参见 Gerald Popek 等《LOCUS》（ACM SOSP，1981 年）、John K. Ousterhout 等《Sprite》（IEEE Computer，1988 年）与 Andrew S. Tanenbaum 等《Amoeba》（CACM，1990 年）；9P 与私有命名空间参见 Rob Pike、Ken Thompson 等《Plan 9 from Bell Labs》（Computing Systems，1995 年）；集群资源内核参见《Borg》（EuroSys，2015 年）与《Ray》（USENIX OSDI，2018 年）。
 
-贝尔实验室 Ken Thompson 与 Rob Pike 等设计的 Plan 9（1990 至 1995 年）摒弃了臃肿的跨机全局内核表，仅用两项正交极简原语把“万物皆文件”推向分布式极致。其一是全系统统一的 `9P` 文件协议，将磁盘、首创的合成进程目录 `/proc`、图形画布直至传输控制协议网络栈（读写 `/net/tcp/clone` 即建连而无需 `socket` 调用）一律导出为标准文件树；其二是进程级私有命名空间（Per-Process Namespaces），进程经 `rfork(RFNAMEG)` 写时克隆父命名空间后，无需特权即可用 `mount` 与 `bind`（支持替换或 `BEFORE`/`AFTER` 联合目录）将远端计算节点或外网网关的 `/proc`、`/net` 嫁接进自身私有视图。
+![跨机强透明共享内存与进程迁移受困于延迟悬崖及残余依赖，系统架构经 Plan 9 进程私有命名空间演进为容器隔离配集群资源内核。](fig/ssi_cluster_evolution.svg){width=88%}
 
-此处选取父子进程通过命名空间克隆将远端 `9P` 网关协议栈与工具目录挂载至私有视图作为示例。之所以选择网络栈与工具目录双重绑定，是因为它直观展示了进程粒度重组跨机资源且零污染父进程环境的机制，如下列 `code/p2p_dos.py` 代码所示。
+贝尔实验室 Ken Thompson 与 Rob Pike 等设计的 Plan 9（1990 至 1995 年）摒弃跨机全局内核表，仅用两项正交极简原语重组分布式资源：其一是统一的 9P 文件协议，将磁盘、首创的合成进程目录 `/proc`、图形画布直至传输控制协议网络栈（读写 `/net/tcp/clone` 即建连而免除 `socket()` 调用）一律导出为标准文件树；其二是进程级私有命名空间（per-process namespace），进程经 `rfork(RFNAMEG)` 写时复制克隆父命名空间后，无需特权即可用 `bind` 与 `mount` 将远端计算节点或网关的 `/proc`、`/net`、`/bin` 按需嫁接进自身私有视图且零污染父进程环境，如下列代码所示。
 
 ```python
     def bind(self, mount_point, provider_dict, mode="REPLACE"):
@@ -236,34 +226,24 @@ IVY 虽严守顺序一致性，却因粒度从第 3.3.3 节硬件缓存行 `64 B
         return Plan9Namespace(self.mounts)
 ```
 
-内核级单体 SSI 最终让位于第 4.3.8 节用户态集群编排（Borg、Kubernetes），源于三条工程铁律，一是 Jim Waldo 指出的局部丢包与独立死机物理差异不可靠内核透明抹平，二是活跃裸进程热迁移远不如无状态容器异地重启稳健，三是万台节点必须保持独立单机内核作故障隔离舱壁。与此同时，Plan 9 首创的 `/proc` 合成目录、启发 `clone()` 的 `rfork` 原语与进程私有挂载命名空间被直接合入 Linux 内核演化为 `CLONE_NEWNS`、`CLONE_NEWNET` 等命名空间隔离族（`9P` 协议本身亦持续服役于 `virtio-9p` 与跨系统目录直通），铸就了第 4.1.13 节现代操作系统容器的内核基石。下表汇总了五类架构的演进坐标；当开放对等网络混入蓄意伪造报文的恶意节点时，如何达成无中心信任根共识，将在第 4.3.10 节“拜占庭容错与区块链”深入展开。
+当代云原生与人工智能基础设施通过单机内核与用户态编排的分层解耦，将这四十年的探索沉淀为稳健的生产架构。在单机操作系统层，每台物理服务器各自运行独立的 Linux 内核以充当严密的硬件与内核态故障隔离舱壁，同时直接继承了 Plan 9 首创的 `/proc` 合成目录、启发 Linux `clone()` 系统调用的 `rfork` 资源共享位图以及进程级私有挂载空间，演化出 `CLONE_NEWNS`、`CLONE_NEWNET` 等容器命名空间隔离族（9P 协议本身亦作为宿主机与虚拟机共享目录的高效通道长期服役于现代虚拟化平台），铸就了第 4.1.13 节操作系统容器的内核根基。在集群全局调度层，工程界彻底放弃了把活跃裸进程的内核态上下文跨机热迁移的脆弱路线，改以不可变容器镜像配外置持久化存储实现故障后的秒级异地拉起，并由运行在用户态的集群资源内核接管曾经属于单体分布式内核的全局调度职责：Google Borg 与第 4.3.8 节 Kubernetes 充当面向在线微服务与批处理作业的数据中心资源内核，统一裁决万台服务器上的处理器核、内存配额与服务发现；而在大模型分布式预训练、强化学习采样与多模态推理流水线中，以 Ray 为代表的新一代分布式计算内核则进一步在集群之上提供毫秒级动态任务图调度与跨节点零拷贝共享内存对象存储，通过显式异步远程任务与有状态执行器实现了兼顾高吞吐与局部故障隔离的集群编程模型。下表汇总了五类架构的技术坐标；当开放对等网络混入蓄意伪造签名、合谋污染路由表与发送矛盾报文的恶意节点时，如何在无中心信任根的前提下达成全网一致的状态机账本，将在第 4.3.10 节“拜占庭容错与区块链”深入展开。
 
-| 架构领域与代表系统 | 核心定位或同步机制 | 一致性、复杂度或透明性契约 | 工程痛点化解与现代演进归宿 |
+| 架构领域与代表系统 | 核心定位或同步机制 | 复杂度、一致性或隔离契约 | 工程瓶颈化解与当代演进归宿 |
 |---|---|---|---|
-| 弱连接反熵与 `Bayou` | 双向推拉流言配双区写日志与依赖合并 | 尾部 $O(\log \log N)$ 二次收敛；最终一致 | 免多数派在线门槛；演化为 `Merkle` 对账与 `CRDT` |
-| 结构化 DHT（`Chord`、`Kademlia`） | 倍增指状表稳定化；对称异或与长寿 $k$ 桶 | $O(\log N)$ 邻居达成 $O(\log N)$ 跳确定性定位 | 克服泛洪风暴与女巫冲刷；支撑 `IPFS` 与区块链发现 |
-| 内容寻址与对等/边缘分发 | `Merkle DAG` 自校验；稀缺优先与 `4+1` 畅通 | 端到端防篡改去重；互惠均衡抗搭便车 | 自扩展机群带宽；商业低延迟配 `CDN` 任播与回源护盾 |
-| 软件共享内存（`IVY`、`TreadMarks`） | 缺页拦截；惰性释放一致性配孪生页与差异 | 同步点释放一致性；支持同页多写者并发 | 根除 `4 KiB` 伪共享乒乓；演进为 `PGAS` 与 `RDMA` 解聚内存 |
-| 分布式内核与 `Plan 9` | `Sprite` 进程迁移；`9P` 协议与 `rfork` 私有空间 | 进程粒度按需拼装跨机文件、网络与计算视图 | 规避单体 SSI 局部故障陷阱；孕育 `Linux` 容器配云编排 |
-
-## 本节核心问题参考解答
-
-关于反熵推拉尾部收敛、Bayou 冲突合并及两类 CRDT 通道边界。收尾阶段 $s_t \ll 1$ 时，单纯推送大概率撞上已感染同伴而呈 $s_{t+1} \approx s_t / e$ 线性指数拖尾（需 $O(\ln N)$ 轮）；拉取与双向推拉让未感染者主动向高概率已感染源索取，达成 $s_{t+1} = s_t^2$ 二次平方坍缩，仅需 $O(\log \log N)$ 轮。Bayou 区分主节点赋 `CSN` 的已提交前缀与按逻辑时钟排序的暂定后缀，反熵时回滚并确定性重放，遇依赖检查失配即调用合并过程退避。CvRDT 靠交换、结合与幂等并半格算子容忍丢包重复反熵通道；CmRDT 广播非幂等紧凑操作，必须依赖精确一次去重且因果保序的可靠通道。
-
-关于 Chord 指状表稳定化及 Kademlia 异或与长寿 $k$ 桶优势。Chord 用 $\text{finger}[i] = \text{successor}((n+2^i) \bmod 2^m)$ 每次跳往 `(n, k)` 内最远跳点折半环距，以 $O(\log N)$ 邻居达成期望 $\frac{1}{2}\log_2 N$ 跳查找，并借后台 `stabilize()` 与 `notify()` 异步修复后继环链。Kademlia 用对称异或距离 $d(x, y) = x \oplus y$ 从任意入站请求顺带学习路由；$k$ 桶满时优先探活保留队首长寿老节点，契合帕累托在线时长分布以抗扰动与女巫冲刷，配合 $\alpha$ 路并行查找消除死节点超时。
-
-关于内容寻址、BitTorrent 博弈激励与 CDN 回源屏蔽。内容寻址以块密码学哈希 `CID` 组织 Merkle DAG，实现不可信多源拉取自校验、跨版本去重与位置解耦。BitTorrent 用随机首块速获筹码、稀缺优先防止初种离线末块饿死、收尾模式消解慢尾；每 `10` 秒畅通回传速率前 `4` 名惩罚搭便车者，每 `30` 秒轮换 `1` 乐观畅通槽发掘快邻并助新手起步。商业 CDN 靠 GeoDNS/ECS 与 BGP 任播就近接入城域边缘，借未命中并发请求合并与二级回源护盾保护源站。
-
-关于页级 DSM 伪共享成因与惰性释放一致性孪生差异合并。页级软件 DSM 将一致性粒度从 `64 B` 缓存行放大至 `4 KiB` 虚拟页，同页无交集并发写会引发整页跨网乒乓颠簸。TreadMarks LRC 仅在下一持锁者 `acquire` 时单点传写通告，并让并发写者首写拷贝干净孪生页 `Twin` 原地零通信修改，释放同步时与 `Twin` 异或提取紧凑字节差异 `Diff`，缺页时按向量因果序叠加多方 `Diff` 无损合并，当代演化为 PGAS 与单边 RDMA 解聚内存池。
-
-关于单一系统映像与进程迁移局限以及 Plan 9 对容器的启发。内核级强透明 SSI 掩盖了网络局部故障与延迟悬崖，Sprite 抢占式进程迁移则受困于主节点残余依赖与内核状态耦合。Plan 9 改用统一 `9P` 文件协议导出 `/proc` 与 `/net` 等一切资源，配合 `rfork(RFNAMEG)` 与 `bind/mount` 构造进程级私有命名空间。现代云计算保持单机独立 Linux 内核作故障舱壁并交由 Kubernetes 用户态编排，而在单机内核层直接继承 Plan 9 私有命名空间铸就了现代容器技术。
+| 弱连接反熵与 Bayou | 双向推拉流言配双区写日志与依赖合并 | 尾部 $O(\log \log N)$ 二次收敛与最终一致 | 免多数派在线门槛，演化为默克尔对账与 CRDT |
+| 结构化路由（Chord、Kademlia） | 倍增指状表后台稳定化与对称异或长寿桶 | $O(\log N)$ 邻居达成 $O(\log N)$ 跳确定性寻址 | 消除泛洪风暴与女巫冲刷，支撑 IPFS 与区块链发现 |
+| 内容寻址与对等分发穿透 | 默克尔有向图校验、稀缺优先、互惠畅通与 ICE | 端到端防投毒去重，重复博弈抑制搭便车 | 节点自供血扩展容量，辅以 TURN 中继与分层 CDN |
+| 软件共享内存（IVY、TreadMarks） | 缺页拦截配惰性释放一致性与孪生页字节差异 | 同步点释放一致性，支持同页多写者并发 | 根除 4 KiB 伪共享乒乓，演化为 PGAS 与 RDMA 内存池 |
+| 分布式内核、Plan 9 与集群内核 | Sprite 进程迁移，9P 文件树与进程私有空间 | 进程粒度拼装跨机视图，单机内核隔离舱壁 | 告别残余依赖，分化为 Linux 容器空间配 Borg 与 Ray |
 
 ## 参考来源
 
-- Alan Demers 等，Epidemic Algorithms for Replicated Database Maintenance，《ACM PODC 1987》，流行病谣言传播冷却残余界与反熵推拉二次尾部收敛
-- Douglas B. Terry 等，Managing Update Conflicts in Bayou, a Weakly Connected Replicated Storage System，《ACM SOSP 1995》，弱连接双区写日志与依赖检查合并过程
-- Ion Stoica、Robert Morris、David Karger、M. Frans Kaashoek 与 Hari Balakrishnan，Chord, A Scalable Peer-to-peer Lookup Service for Internet Applications，《ACM SIGCOMM 2001》，指状表倍增跳路由与后台环稳定化
-- Petar Maymounkov 与 David Mazières，Kademlia, A Peer-to-peer Information System Based on the XOR Metric，《IPTPS 2002》，对称异或度量、长寿优先 $k$ 桶与迭代并行查找
-- Bram Cohen，Incentives Build Robustness in BitTorrent，《P2PEcon 2003》（及 Juan Benet《IPFS》，2014 年），内容寻址有向图、稀缺优先选块与一报还一报畅通博弈
-- Kai Li 与 Paul Hudak，Memory Coherence in Shared Virtual Memory Systems，《ACM TOCS 1989》（及 Pete Keleher 等《ISCA 1992》；Cristiana Amza 等《TreadMarks》，《OSDI 1996》），页级缺页伪共享、惰性释放一致性与孪生页差异合并
-- Rob Pike、Dave Presotto、Ken Thompson 等，Plan 9 from Bell Labs，《Computing Systems 1995》（及 John K. Ousterhout 等《Sprite》，1988 年；Jim Waldo 等《A Note on Distributed Computing》，1994 年），进程迁移残余依赖、`9P` 文件协议与进程私有命名空间
+| 来源类别 | 文献、标准或系统 | 核心技术贡献与对应小节机制 |
+|---|---|---|
+| 经典论文 | Alan Demers 等，《Epidemic Algorithms for Replicated Database Maintenance》，ACM PODC 1987 | 奠定流行病谣言传播冷却残余界以及反熵拉取与双向推拉尾部二次平方收敛模型 |
+| 经典论文 | Douglas B. Terry 等，《Managing Update Conflicts in Bayou, a Weakly Connected Replicated Storage System》，ACM SOSP 1995 | 提出弱连接乐观复制双区写日志、回滚重放及依赖检查合并过程 |
+| 经典论文 | Ion Stoica、Robert Morris、David Karger、M. Frans Kaashoek 与 Hari Balakrishnan，《Chord: A Scalable Peer-to-peer Lookup Service for Internet Applications》，ACM SIGCOMM 2001 | 提出倍增指状路由表 $O(\log N)$ 跳查找以及后继环链解耦的后台稳定化协议 |
+| 经典论文 | Petar Maymounkov 与 David Mazières，《Kademlia: A Peer-to-peer Information System Based on the XOR Metric》，IPTPS 2002 | 确立对称异或距离度量、长寿节点优先 $k$ 桶与 $\alpha$ 路迭代并发查找 |
+| 论文与标准 | Bram Cohen，《Incentives Build Robustness in BitTorrent》，P2PEcon 2003；Juan Benet，《IPFS》，2014；IETF RFC 5389 / 5766 / 8445 | 提出最稀缺优先选块、一报还一报畅通激励博弈、内容寻址有向图及 STUN / TURN / ICE 打洞体系 |
+| 经典论文 | Kai Li 与 Paul Hudak，《Memory Coherence in Shared Virtual Memory Systems》，ACM TOCS 1989；Pete Keleher 等，ISCA 1992；Cristiana Amza 等，《TreadMarks》，USENIX OSDI 1996 | 开创页级软件分布式共享内存，提出惰性释放一致性与孪生页字节差异合并协议 |
+| 经典论文 | Rob Pike、Dave Presotto、Ken Thompson 等，《Plan 9 from Bell Labs》，Computing Systems 1995；John K. Ousterhout 等，《Sprite》，1988；Abhishek Verma 等，《Borg》，EuroSys 2015；Philipp Moritz 等，《Ray》，OSDI 2018 | 揭示透明进程迁移残余依赖，创立 9P 文件协议与进程私有命名空间，衔接容器与集群资源内核 |

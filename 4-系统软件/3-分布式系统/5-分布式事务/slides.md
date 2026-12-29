@@ -1,22 +1,21 @@
 # 分布式事务
 
-## 本节逻辑脉络与核心问题
+## 跨分片并发冲突与悲观乐观并发控制
+<!-- 大纲 并发控制与多版本隔离 -->
 
-<!-- 大纲 事务契约与并发控制 -->
+![](fig/ss2pl_vs_occ.svg){width=64%}
 
-![](fig/roadmap.svg){width=72%}
+单分片线性一致无法阻止跨节点转账暴露未入账中间态或部分节点失败。强严格两阶段封锁持锁至事务终点并借时间戳抢占根除死锁环，乐观并发控制则靠提交前读集校验换取低争用免锁吞吐。
 
-单键线性一致无法防止跨分片转账出现部分生效或中间态暴露。本节依次剖析并发控制与写偏斜、两阶段提交与共识分层、Spanner 外部一致及现代演进范式。
+## 多版本快照读无锁隔离与写偏斜异常
 
-## 悲观乐观并发控制与多版本快照写偏斜
+![](fig/mvcc_write_skew_ssi.svg){width=64%}
 
-![](fig/concurrency_write_skew.svg){width=61%}
+多版本并发控制令读事务按 `start_ts` 访问不可变历史版本链，实现读写互不阻塞并靠先提交者胜出拦截同键写覆盖。当并发事务读取重叠快照而修改互不相交的目标键时会形成双向读写反依赖环，须借可串行化快照隔离核验读集失效加以拦截。
 
-强严格两阶段锁持锁至事务终点以保可串行化；多版本快照隔离令读写互不阻塞，但写集不相交的并发更新会酿成写偏斜，须借 SSI 或悲观排他锁拦截。
+## 时间戳抢占防死锁与可串行化快照护栏实现
 
-## 严格两阶段锁防死锁与可串行化快照护栏实现
-
-::: {.并排 left=50%}
+::: {.并排 left=55%}
 ```python
     def acquire_x(self, txid, tx_ts, key):
         """申请排他锁；老事务（时间戳更小）抢占年轻持锁者，年轻事务则等待。"""
@@ -52,19 +51,24 @@
 ```
 :::
 
-Wound-Wait 令等待边严格按时间戳单向排列以根除死锁环，可串行化护栏靠核验读集并发失效率先斩断写偏斜。
+抢占式时间戳策略保证所有等待边沿时间戳单向排列而绝不成环。可串行化护栏在保留无锁快照读的同时检查 `read_set` 并发覆盖，精准斩断写偏斜。
 
-## 两阶段提交预写日志刷盘与共识分层架构
+## 两阶段提交双落盘屏障与不确定等待阻塞
+<!-- 大纲 原子提交与外部一致性 -->
 
-<!-- 大纲 两阶段提交与 Spanner -->
+![](fig/two_phase_commit_timeline.svg){width=64%}
 
-![](fig/two_phase_commit_paxos.svg){width=61%}
+异构数据分片互不可替代，跨分片原子提交必须遵循全票赞成制，任一分片否决或失联即全局回滚。参与者投赞成票前必须先将 `PREPARED` 刷盘并进入持锁不可悔票的不确定等待态，协调者收齐赞成票刷盘 `COMMIT` 构成唯一全局生效点。
 
-异构分片原子提交要求全票赞成；参与者回赞成票前须刷盘预备日志并踏入不确定态。将协调者与分片均组建为 Raft 共识组可彻底消除单机宕机阻塞。
+## 基于 Raft 复制组的两阶段提交高可用分层
+
+![](fig/raft_layered_2pc.svg){width=64%}
+
+单机两阶段提交中协调者一旦在投票后断电失联，存活参与者不敢单方裁决而长期占锁阻塞。将协调者与各数据分片均建立在 Raft 复制组之上，用多数派日志复制替代单盘刷盘，即可通过毫秒级自动选主消除单点宕机阻塞。
 
 ## 两阶段提交预备刷盘与全局裁决实现
 
-::: {.并排 left=52%}
+::: {.并排 left=55%}
 ```python
     def prepare(self, txid, deltas):
         """阶段一校验锁与余额约束；投赞成票前必须先将 PREPARED 记录刷入 WAL。"""
@@ -98,28 +102,17 @@ Wound-Wait 令等待边严格按时间戳单向排列以根除死锁环，可串
 ```
 :::
 
-参与者落盘 `PREPARED` 承诺断电后仍能履约，协调者收齐赞成票落盘 `COMMIT` 构成整笔事务唯一全局生效点。
+参与者在 `in_doubt` 窗口内持续持有账户排他锁以履行重启后仍可提交或回滚的承诺。假定回滚优化允许协调者在失败分支免除同步刷盘并统一按回滚清理未决状态。
 
-## Google Spanner 有界误差时钟与提交等待
+## Spanner TrueTime 误差区间与提交等待证明
 
-![](fig/spanner_truetime_commit_wait.svg){width=61%}
+![](fig/spanner_truetime_wait.svg){width=64%}
 
-TrueTime 凭 GPS 与原子钟暴露有界区间，协调者取不小于右端点的提交戳并等待左端点越过该戳才放锁返回，同时支撑跨洲零加锁一致性快照只读。
+Spanner 借助 GPS 与铷原子钟将节点物理时钟误差限定在显式闭区间内，协调者取不小于区间右端点的提交戳并等待区间左端点越过该戳才放锁返回。将约两倍误差半径的提交等待与跨机房 Paxos 日志复制并行重叠，即可严格保证实时先后序 $s_1 < s_2$。
 
-## TrueTime 区间契约与提交等待外部一致性实现
+## TrueTime 提交等待与副本安全水位只读实现
 
-::: {.并排 left=46%}
-```python
-    def now(self):
-        """返回保证覆盖真实时刻 abs_time 的误差区间 [earliest, latest]。"""
-        local = self.abs_time + self.skew
-        return (local - self.eps, local + self.eps)
-
-    def after(self, ts):
-        """仅当当前可能的最早真实时刻已严格大于 ts 时才返回 True。"""
-        return self.now()[0] > ts
-```
-
+::: {.并排 left=55%}
 ```python
 def spanner_commit_with_wait(clock, max_prepare_ts=0):
     """按 Spanner Start 与 Commit-Wait 两条规则分配外部一致性提交时间戳。"""
@@ -133,26 +126,68 @@ def spanner_commit_with_wait(clock, max_prepare_ts=0):
         waited_ms += 1
     return s, clock.abs_time, waited_ms
 ```
+
+```python
+def can_serve_lockfree_readonly(s_read, paxos_safe_ts, indoubt_prepare_timestamps):
+    """核验本地副本安全时间水位 t_safe 是否已追平无锁只读快照戳 s_read。"""
+    tm_safe_ts = min(indoubt_prepare_timestamps) - 1 if indoubt_prepare_timestamps else float("inf")
+    t_safe = min(paxos_safe_ts, tm_safe_ts)
+    return t_safe >= s_read
+```
 :::
 
-把约两倍误差半径的提交等待与跨机房 Paxos 日志复制并行重叠，即可在不牺牲广域延迟下严格保证实时序 $s_1 < s_2$。
+提交等待确保事务对外可见瞬间的真实时间早已超过其提交戳 $s$。跨洲只读事务只需等待本地从副本安全时间水位追平读取戳，即可零加锁返回外部一致历史快照。
 
-## 现代分布式事务演进四大架构范式
+## Percolator 主锁原子锚点与残留锁读者自愈
+<!-- 大纲 去中心化提交与柔性事务 -->
 
-<!-- 大纲 现代分布式事务演进 -->
+![](fig/percolator_primary_lock.svg){width=64%}
 
-![](fig/modern_dist_txn_paradigms.svg){width=61%}
+Percolator 由客户端在阶段一锁住全部待写键并在所有从锁内记录主锁定位指针，阶段二仅凭单行原子写翻转主锁即达成全局生效。即便客户端中途崩溃，后续读者顺指针回查主锁行状态即可确定性地代为前滚或清理回滚。
 
-Percolator 靠主锁翻转实现去中心化自愈提交；Calvin 先共识定序免除运行期投票；FaRM 借单边 RDMA 达微秒级延迟；Saga 弃隔离性换微服务免长锁可用。
+## 跨微服务 Saga 正向步骤链与逆向幂等补偿
+
+![](fig/saga_compensation_chain.svg){width=64%}
+
+机房内部可通过 Calvin 前置共识定序省去运行期投票，或借 FaRM 单边 RDMA 直写非易失内存达微秒级延迟。跨异构微服务长流程则采用 Saga 将大事务拆为即时提交的正向子事务链与逆序补偿链，放弃中间态隔离性换取免跨库长锁可用性。
+
+## 主锁单行翻转与 Saga 逆向补偿核心实现
+
+::: {.并排 left=55%}
+```python
+    def commit_primary(self, start_ts, commit_ts, primary):
+        """阶段二单行原子摘除主锁并写入 Write 记录，构成整笔事务唯一生效点。"""
+        if self.locks.get(primary) != (start_ts, primary):
+            return False
+        del self.locks[primary]
+        self.writes.setdefault(primary, []).append((commit_ts, start_ts))
+        return True
+```
+
+```python
+def run_saga(steps):
+    """执行跨异构服务 Saga 子事务链；任一步失败时按逆序触发幂等补偿动作。"""
+    completed = []
+    for idx, (forward_fn, compensate_fn) in enumerate(steps):
+        if not forward_fn():
+            for comp in reversed(completed):
+                comp()
+            return False, idx
+        completed.append(compensate_fn)
+    return True, len(steps)
+```
+:::
+
+主锁单行原子提交将跨节点生效点收敛到底层存储单行事务上。生产环境落地 Saga 必须配套资源冻结预留语义锁、全局唯一流水号幂等去重以及空补偿防悬挂保护。
 
 ## 分布式事务核心架构谱系与工程选型对照
 
-| 事务架构范式 | 并发与原子提交核心机制 | 一致性隔离等级 | 典型系统与适用边界 |
-|---|---|---|---|
-| 共识组加两阶段提交 | `SS2PL` 配跨 `Raft/Paxos` 组 `2PC` | 冲突可串行化 | 分片关系库，消除协调者单点阻塞 |
-| 有界时钟加提交等待 | `TrueTime` 区间配 `2ε` 提交等待 | 严格外部一致性 | `Spanner`，跨洲强一致与海量无锁只读 |
-| 客户端主锁去中心提交 | `MVCC` 配主锁原子翻转与 `TSO/HLC` | 快照或可串行化 | `Percolator`、`TiDB`、`CockroachDB` |
-| 先共识定序后确定执行 | 前置批次定序，免运行期 `2PC` 往返 | 严格可串行化 | `Calvin`，预知读写集的热点高争用短事务 |
-| 单边远程内存与补偿链 | `RDMA` 直写 `NVRAM` 或逆序幂等补偿 | 可串行化或最终原子 | `FaRM` 机架极速事务；`Saga` 异构微服务 |
+| 事务架构范式 | 并发与提交核心机制 | 一致性隔离等级 | 代表系统与工程适用边界 |
+| --- | --- | --- | --- |
+| 共识组加两阶段提交 | SS2PL 配跨 Raft 或 Paxos 组运行 2PC | 冲突可串行化 | 经典分片关系库，消除协调者单点崩溃阻塞 |
+| 有界时钟加提交等待 | TrueTime 区间选戳配约 $2\varepsilon$ 提交等待 | 全球外部一致性 | Spanner，跨大洲强一致账本与海量无锁只读 |
+| 客户端主锁去中心提交 | MVCC 配主锁单行翻转与 TSO 或 HLC | 快照或可串行化 | Percolator、TiDB、CockroachDB 通用云底座 |
+| 前置共识定序确定执行 | 前置批次定序，省去运行期 2PC 往返 | 严格可串行化 | Calvin，预知读写键集的高争用热点短事务 |
+| 单边远程内存与补偿链 | RDMA 直写 NVRAM 或逆序幂等冲正 | 可串行化或最终一致 | FaRM 机架微秒事务；Saga 跨异构微服务长流程 |
 
-分布式事务与共识协议如何落地于大规模持久化底座，第 4.3.6 节将深入剖析分布式文件系统与云原生数据库存储。
+共识复制组、多版本版本链与持久化日志如何组织为高吞吐底层块存储、分布式文件系统与键值引擎，将在下一节分布式存储中深入展开。

@@ -1,33 +1,22 @@
 # 分布式存储
 
-## 本节逻辑脉络与核心问题
+## 无状态 NFS 与 Frangipani 共享块锁
+<!-- 大纲 文件存储与容错编码 -->
 
-<!-- 大纲 文件共享与大规模流式存储 -->
+![](fig/nfs_frangipani_cache.svg){width=64%}
 
-![](fig/roadmap.svg){width=72%}
+Sun NFS 靠带代数的文件句柄与显式偏移幂等请求免除服务端会话状态，提供关闭至打开一致性。Frangipani 在 Petal 虚拟块池上借分布式租约锁回调与私有预写日志按版本重放兑现跨机强缓存一致。
 
-将共识与一致性原语落地为海量持久化底座，须在透明缓存、常态故障、永远可写与跨网写放大间权衡。本节依次剖析文件共享、GFS、键值分片与云原生数据库。
+## GFS 控制数据面解耦与拓扑链式推流
 
-## 无状态 NFS 与 Frangipani 对称共享块存储
+![](fig/gfs_control_data_pipeline.svg){width=64%}
 
-![](fig/nfs_frangipani.svg){width=62%}
+GFS 单主节点仅在内存驻留命名空间并靠心跳动态重建位置，客户端直连块服务器读写 64 MiB 大块而完全旁路主节点。写入沿最近网络拓扑做直通链式流水转发，持 60 秒租约的主块独立排定并发追加次序。
 
-Sun NFS 靠带代数的文件句柄与显式偏移幂等 RPC 免除服务端会话状态，提供关闭至打开弱一致性；Frangipani 借分布式租约锁回调与私有日志重放在 Petal 虚拟块池上复现强一致。
+## GFS 主块租约与至少一次原子记录追加
 
-## GFS 控制数据面分离与链式流水租约定序
-
-![](fig/gfs_architecture.svg){width=62%}
-
-GFS 单主节点仅在内存驻留命名空间并靠心跳获知块位置，客户端直连块服务器流式传输 `64 MiB` 大块；链式流水推送榨干全双工带宽，主块租约独立赋予全局更新顺序。
-
-## GFS 主块租约至少一次原子记录追加实现
-
+::: {.并排 left=55%}
 ```python
-    def record_append(self, rec_id, payload, drop_replica=None):
-        """由主块分配统一追加偏移；从块部分失败时客户端重试将落入新偏移。"""
-        frame = f"{rec_id}|{len(payload)}|".encode() + payload
-        if len(frame) > self.chunk_cap // 4:
-            raise ValueError("单条追加记录不得超过块容量的四分之一")
         cur_off = len(self.buffers[self.primary])
         if cur_off + len(frame) > self.chunk_cap:
             for buf in self.buffers.values():
@@ -39,35 +28,26 @@ GFS 单主节点仅在内存驻留命名空间并靠心跳获知块位置，客�
         return ("PARTIAL_ERR_RETRY" if drop_replica else "OK"), cur_off
 ```
 
-块剩余空间不足时全体副本统一填充封口切往新块；部分从块失败触发重试落入更高偏移，达成至少一次原子追加并由读取端凭编号去重。
+- 单条记录上限为块容量四分之一（16 MiB），剩余空间不足时全体副本统一零填充封口并切换新块。
+- 部分从块失败时客户端重试将落入更高偏移，兑现至少一次原子追加，由读取端按编号幂等去重。
+:::
 
-## 一致性哈希无主键值与强一致分片迁移
+## 热数据三副本与冷数据纠删码及 CRUSH 寻址
 
-<!-- 大纲 一致性哈希与无主及分片键值 -->
+![](fig/replication_vs_erasure_coding.svg){width=64%}
 
-![](fig/dynamo_sharded_kv.svg){width=62%}
+热数据采用跨机架三副本换取单跳低延迟读写，承担 200% 额外磁盘开销。转冷后改用 RS(6, 3) 里德所罗门纠删码配合 Ceph CRUSH 伪随机故障域计算打散至 9 个机架，容忍 3 块损毁并将额外开销压降至 50%。
 
-虚拟节点哈希环均衡冷热并将单机扩缩容迁移压至 $O(1/N)$。Dynamo 用宽松法定人数、提示移交与向量时钟保永远可写；强一致分片服务靠 Raft 配置纪元护栏实现零脑裂在线迁移。
+## 一致性哈希虚拟节点与范围分片分裂
+<!-- 大纲 键值分片与存储引擎 -->
 
-## 虚拟节点偏好列表与防脑裂原子分片迁移
+![](fig/consistent_hash_vs_range_shard.svg){width=64%}
 
-::: {.并排 left=52%}
-```python
-    def preference_list(self, key, count):
-        """从键哈希位置顺时针查找 count 个互不相同的物理存储节点。"""
-        if not self.ring:
-            return []
-        idx = bisect.bisect_left(self.ring, (_hash32(key), ""))
-        chosen = []
-        for step in range(len(self.ring)):
-            _, node = self.ring[(idx + step) % len(self.ring)]
-            if node not in chosen:
-                chosen.append(node)
-                if len(chosen) == min(count, len(self.nodes)):
-                    break
-        return chosen
-```
+闭合一致性哈希环配百级虚拟节点熨平冷热倾斜，将单机扩缩容迁移比例从取模的 $(N-1)/N$ 压降至 $1/N$。需要区间扫描的强一致系统采用有序范围分片，由顶层 Raft 配置主服务与底层分片 Raft 组协同托管。
 
+## 虚拟节点偏好列表与单调纪元防脑裂迁移
+
+::: {.并排 left=55%}
 ```python
 def migrate_shard_atomic(src_group, dst_group, shard_id, new_epoch):
     """通过先冻结源组旧纪元、再幂等安装快照并切换新纪元防止双分片脑裂。"""
@@ -80,21 +60,33 @@ def migrate_shard_atomic(src_group, dst_group, shard_id, new_epoch):
     src_group.data.pop(shard_id, None)
     return len(snapshot)
 ```
+
+- 哈希环生成多副本偏好列表时顺时针跳过同物理机的重复虚拟令牌，确保跨机容灾。
+- 分片在线迁移先在源组撤销旧配置纪元拦截慢客户端迟到写，再幂等安装快照并激活目标组新纪元，彻底根除双组脑裂。
 :::
 
-偏好列表跳过同物理机的重复虚拟令牌以确保跨机容灾；分片迁移先在源组撤销旧纪元拒写再激活目标组新纪元，封死双分片并发接写。
+## Dynamo 无主宽松法定人数与提示移交
 
-## 传统主从五重写放大与 Aurora 日志即数据库
+![](fig/dynamo_sloppy_quorum.svg){width=64%}
 
-<!-- 大纲 存算分离与云原生数据库 -->
+Dynamo 常态下满足 $R + W > N$ 保证原主节点读写交集。分区导致原主存活不足 $W$ 台时，宽松法定人数顺延写往替补节点并记录提示移交标签，配合向量时钟并发版本合并、读修复与默克尔树反熵保障永远可写。
 
-![](fig/aurora_log_database.svg){width=62%}
+## 单机键值引擎双基石 B+ 树与 LSM-Tree
 
-传统主从单体库叠加触发重做日志、脏页刷盘、双写缓冲、主备传输与云盘多副本五重流量；Aurora 无状态计算层仅跨网下推重做日志，省去整页刷盘与检查点风暴。
+![](fig/btree_vs_lsm_engine.svg){width=64%}
 
-## Aurora 跨可用区多数派提交与按 LSN 页面物化
+B+ 树按 16 KiB 叶页原地存储，点查寻路短，但小键随机改需刷整页与双写缓冲。日志结构合并树（LSM-Tree）把随机写转化为内存表顺序刷写不可变 SSTable，并借内存布隆过滤器快速跳过不含目标键的文件。
 
-::: {.并排 left=50%}
+## 云原生计算存储分离与日志即数据库
+<!-- 大纲 存算分离与云原生存储 -->
+
+![](fig/aurora_disaggregated_log.svg){width=64%}
+
+传统主从单体库单次修改叠加触发重做日志、16 KiB 脏页、双写缓冲、Binlog 重做与云盘多副本五股流量。AWS Aurora 无状态计算层跨网仅下推带 LSN 的重做日志，冷快照则并发分段归档至平坦对象存储。
+
+## Aurora 跨可用区多数派提交与按 LSN 物化
+
+::: {.并排 left=55%}
 ```python
     def append_redo(self, page_id, slot, value):
         """计算层仅下推重做日志记录，满 4/6 存储节点落盘即推进持久化提交点。"""
@@ -111,33 +103,18 @@ def migrate_shard_atomic(src_group, dst_group, shard_id, new_epoch):
         return False, lsn, acks
 ```
 
-```python
-    def read_page_at_lsn(self, page_id, target_lsn):
-        """满足 3/6 读多数派时，在存储侧按序回放重做日志物化指定 LSN 的数据页。"""
-        if len(self.alive) < self.vr or target_lsn > self.committed_lsn:
-            return False, None
-        union_log = {}
-        for n in list(self.alive)[: self.vr]:
-            union_log.update(self.redo_logs[n])
-        page = {}
-        for lsn in sorted(k for k in union_log if k <= target_lsn):
-            p_id, slot, val = union_log[lsn]
-            if p_id == page_id:
-                page[slot] = val
-        return True, page
-```
+- 跨三可用区六副本取 4/6 写多数派可在整座可用区断联时零中断提交，3/6 读多数派守住已提交数据零丢失。
+- 存储节点后台按 LSN 异步物化页面，支撑多台只读副本零磁盘冗余毫秒级共享同一存储底座。
 :::
-
-跨三可用区六副本取 `4/6` 写多数派可容忍整座可用区断联零中断提交，`3/6` 读多数派在存储侧按序物化指定 LSN 数据页并守住零丢数据。
 
 ## 分布式存储核心架构谱系与工程选型对照
 
-| 存储架构范式 | 核心数据布局与协调机制 | 一致性与容错契约 | 典型系统与适用负载 |
+| 存储架构范式 | 核心数据布局与协调机制 | 一致性与容错契约 | 典型系统 |
 |---|---|---|---|
-| 无状态网络文件服务 | 文件句柄加显式偏移幂等 RPC | 关闭至打开弱一致性 | `Sun NFS`，局域网目录透明共享 |
-| 共享块池加对称锁日志 | 虚拟块池配分布式租约锁与私有 WAL | 跨机强缓存一致性 | `Petal` 与 `Frangipani`，可信集群协作 |
-| 控制数据分离追加文件 | `64 MiB` 大块、链式推流与主块租约 | 至少一次原子记录追加 | `GFS`、`HDFS`、`Colossus`，批流大文件 |
-| 无主一致性哈希键值 | 虚拟节点环、宽松法定人数与提示移交 | 永远可写最终一致（AP） | `Dynamo`、`Cassandra`，高可用购物车会话 |
-| 两层共识分片与存算分离 | 纪元防护 Raft 分片；仅下推 Redo 日志 | 线性一致；`4/6` 跨可用区容灾 | `Bigtable`、`TiKV`；`AWS Aurora` 云关系库 |
+| 无状态文件与共享块锁 | 文件句柄幂等 RPC；虚拟块池配租约锁与私有 WAL | 关闭至打开一致；强缓存一致 | Sun NFS、Frangipani |
+| 大块追加与纠删码分层 | 64 MiB 大块链式推流与主块租约；冷块 RS(6, 3) | 至少一次原子追加；50% 冗余开销 | GFS、HDFS、Ceph |
+| 无主一致性哈希键值 | 虚拟节点环、宽松法定人数提示移交与 LSM-Tree | 永远可写最终一致（AP） | Dynamo、Cassandra |
+| 两层共识范围分片键值 | 单调配置纪元护栏、分片独立 Raft 组与有序区间 | 线性一致与零脑裂在线迁移（CP） | Bigtable、TiKV |
+| 云原生计算存储分离 | 仅下推 LSN 重做日志；平坦对象存储多段并发上传 | 跨三可用区 4/6 写多数派容灾 | AWS Aurora、S3 |
 
-分布式存储底座就绪后，第 4.3.7 节将探讨如何把计算任务推向数据节点，展开大规模分布式批流计算。
+解耦控制面与数据面并将跨网随机写收敛为顺序日志流是分布式存储的核心准则。第 4.3.7 节将在此底座上展开大规模分布式批流计算。

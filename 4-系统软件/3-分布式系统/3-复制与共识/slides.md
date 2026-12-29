@@ -1,46 +1,28 @@
 # 复制与共识
 
-## 本节逻辑脉络与核心问题
+## 主从同步、半同步与异步复制的延迟和丢数据权衡
+<!-- 大纲 复制拓扑与状态机收敛 -->
 
-<!-- 大纲 复制状态机与链式拓扑 -->
+![](fig/primary_sync_modes.svg){width=64%}
 
-![](fig/roadmap.svg){width=73%}
+异步复制在主节点本地落盘后即刻回包，写延迟最低但在主节点损毁时会丢失未传抵备节点的已确认尾部日志。半同步复制仅等待最快备节点凑齐多数派落盘即返回成功，在屏蔽单台慢备机抖动的同时实现 RPO 等于 0。
 
-多副本复制是掩蔽单机硬件失效与分摊读负载的必由之路。本节依次剖析状态机复制与脑裂、链式复制与 CRAQ、Paxos 共识以及视图戳复制与存储架构。
+## 确定性状态机复制与网络分区无仲裁脑裂
 
-## 确定性复制状态机与无仲裁主备脑裂
+![](fig/smr_determinism.svg){width=64%}
 
-![](fig/rsm_split_brain.svg){width=67%}
+状态机复制要求主节点前置求值物理时钟与随机源并固化为日志参数，确保全体副本按同一全序重放后收敛至相同状态。网络分区切断心跳时，无多数派仲裁的超时升主会导致新旧两主在同一日志槽位写入冲突指令并引发双主脑裂。
 
-状态机复制须将物理时钟与随机数剥离固化为日志参数以确保确定性收敛；网络分区下无仲裁主备切换会因超时二义性陷入双主脑裂。
+## 链式复制流水线与 CRAQ 干净及脏版本分摊强读
 
-## 链式复制流水线、CRAQ 分摊强读与副本布局
+![](fig/chain_craq_pipeline.svg){width=64%}
 
-![](fig/chain_craq_placement.svg){width=67%}
-
-链式复制按头写尾读解耦网卡带宽，CRAQ 借干净与脏版本区分令全链节点分担强读；生产部署须跨机架与可用区反亲和放置规避相关故障。
+链式复制按首节点定序写、逐跳流水传递、尾节点落盘提交解耦单主网卡扇出瓶颈，故障节点由配置管理服务摘除修复。CRAQ 区分干净与脏多版本状态，令全链节点在无并发写冲突时直接本地返回强一致读结果。
 
 ## CRAQ 干净快路径与并发脏版本回查实现
 
-::: {.并排 left=48%}
+::: {.并排 left=55%}
 ```python
-    def write_propagate_to_tail(self, key, val):
-        """写请求从头节点沿链条流水传递至尾节点，前驱节点暂标为 Dirty，尾节点落盘即标为 Clean。"""
-        ver = self.next_ver.get(key, 0) + 1
-        self.next_ver[key] = ver
-        for idx in range(self.num_nodes - 1):
-            self.nodes[idx].setdefault(key, []).append((ver, val, False))
-        # 尾节点收到即全局提交，直接记录为 Clean 并裁剪本键旧版本
-        self.nodes[-1][key] = [(ver, val, True)]
-        return ver
-```
-
-```python
-    def read_linearizable(self, node_idx, key):
-        """任意节点服务强一致读，最新版本为 Clean 直接本地返回，为 Dirty 则向尾节点查询提交号。"""
-        versions = self.nodes[node_idx].get(key, [])
-        if not versions:
-            return None, "empty"
         latest_ver, latest_val, is_clean = versions[-1]
         if is_clean:
             return (latest_ver, latest_val), "local_clean"
@@ -52,42 +34,37 @@
                 return (ver, val), "tail_version_query"
         return (tail_committed_ver, tail_val), "tail_version_query"
 ```
+
+- 快路径命中干净态时零跨机通信直接返回本地值，强一致读吞吐随副本数 $N$ 线性扩展。
+- 慢路径命中并发在途脏版本时仅向尾节点查询短整数提交号，大对象载荷仍由当前节点本地输出。
+- 尾节点提交确认沿链反向回传后，沿途节点将对应版本翻转为干净态并回收历史旧版本。
 :::
 
-干净版本在任意节点本地零回查直接返回，并发写期间命中脏版本仅向尾节点查询已提交版本号，严守线性一致性。
+区分干净态与在途脏态使链式拓扑在不牺牲线性一致性的前提下消除了单一尾节点的读热点。
 
-## FLP 边界、多数派交集与单决议 Paxos
+## 无主复制读写法定人数交集与反熵修复
 
-<!-- 大纲 分布式共识与 Paxos -->
+![](fig/quorum_leaderless_antientropy.svg){width=64%}
 
-![](fig/paxos_quorum_synod.svg){width=66%}
+无主复制令客户端并发写满 $W$ 台副本、并发读满 $R$ 台副本，当满足 $W + R > N$ 时读写集合必按抽屉原理共享持有最新版本的交集节点。系统配合读修复与后台哈希摘要树反熵同步治愈陈旧副本，但因缺乏全局定序器而无法直接提供比较并交换原子事务。
 
-受 FLP 定理制约，实用系统在任意分区下严守安全性并在部分同步期保活性；`2f+1` 多数派非空交集配合 Paxos P2c 不变式永久锁定已选定值。
+## 异步网络 FLP 边界与 CAP 分区取舍准则
+<!-- 大纲 异步共识边界与单决议 Paxos -->
+
+![](fig/flp_cap_boundary.svg){width=64%}
+
+FLP 不可能性定理证明纯异步网络即便最多只有 1 台节点崩溃，也不存在既绝对保证一致性又必然有限步终止的确定性共识协议。实用 CP 共识系统立足部分同步模型，在任意恶劣分区下无条件死守安全性，待网络延迟恢复有界后快速恢复活性。
+
+## 单决议 Paxos 多数派交集见证与两阶段安全性
+
+![](fig/paxos_two_phase_safety.svg){width=64%}
+
+在 $N = 2f + 1$ 副本集群中，任意两个规模不少于 $f + 1$ 的多数派必重叠至少 1 台持久化历史见证节点。单决议 Paxos 依靠第一阶段承诺封阻低编号迟到提案，再由第二阶段 P2c 不变式沿用最高编号已接受值，将已选定决议跨轮次永久锁定。
 
 ## 单决议 Paxos 接受者门卫与 P2c 定值实现
 
-::: {.并排 left=47%}
+::: {.并排 left=55%}
 ```python
-    def on_prepare(self, n):
-        """第一阶段 Prepare，若提案号严格大于已承诺号则刷新承诺并回传已接受最高提案。"""
-        if n > self.promised_n:
-            self.promised_n = n
-            return True, self.accepted_n, self.accepted_v
-        return False, self.promised_n, None
-
-    def on_accept(self, n, v):
-        """第二阶段 Accept，仅当提案号不低于当前最高承诺号时持久化接受该提案。"""
-        if n >= self.promised_n:
-            self.promised_n = n
-            self.accepted_n = n
-            self.accepted_v = v
-            return True
-        return False
-```
-
-```python
-def paxos_prepare_phase(acceptors, target_ids, n):
-    """执行 Paxos 第一阶段并根据 P2c 安全不变式选定第二阶段必须沿用的提案值。"""
     promises = []
     for idx in target_ids:
         ok, acc_n, acc_v = acceptors[idx].on_prepare(n)
@@ -101,21 +78,24 @@ def paxos_prepare_phase(acceptors, target_ids, n):
         return True, adopted_v, True
     return True, None, False
 ```
+
+- 第一阶段 `on_prepare(n)` 仅在 $n >$ `promised_n` 时刷新承诺门槛，封堵编号小于 $n$ 的迟到旧提案。
+- 收齐过半数承诺后，只要存在非空历史记录，提议者必须按 P2c 铁律沿用 `accepted_n` 最大的提案值。
+- 双提议者交替发出更高编号 `Prepare` 会触发零提交活锁，促使系统引入稳定领导者。
 :::
 
-即便多数派回包同时携带未提交残余旧值与已批准值，挑选最高 `accepted_n` 记录也能精准延续已批准决议。
+按最大 `accepted_n` 筛选确保已达多数派的决议值在后续一切更高提案轮次中均胜过早期少数派孤立脏值。
 
-## 视图戳复制单轮提交与大规模共识存储架构
+## 视图戳复制单轮提交与大规模分片共识存储
+<!-- 大纲 视图戳复制与大规模存储架构 -->
 
-<!-- 大纲 视图戳复制与共识存储 -->
+![](fig/vr_sharded_consensus.svg){width=64%}
 
-![](fig/vr_consensus_storage.svg){width=67%}
-
-视图戳复制与 Multi-Paxos 同构，稳态由主节点单轮 `1 RTT` 追加日志；生产级大容量存储采用控制面解耦或分片多共识组突破单组瓶颈。
+视图戳复制与 Multi-Paxos 数学同构，在稳定视图内跳过准备阶段由主节点以 1 RTT 单轮广播完成多数派日志提交。大规模分布式存储通过控制面轻量共识与数据面解耦，或按键空间切分数千个独立 3 副本共识组突破单主吞吐瓶颈。
 
 ## 视图戳复制视图切换与权威日志选定实现
 
-::: {.并排 left=49%}
+::: {.并排 left=55%}
 ```python
         do_vc_msgs = []
         for rid in quorum_ids:
@@ -125,32 +105,27 @@ def paxos_prepare_phase(acceptors, target_ids, n):
             rep.status = "VIEW_CHANGE"
             rep.view = new_view
             do_vc_msgs.append((rep.last_normal_view, list(rep.log), rep.commit_num))
-```
 
-```python
         # 依据最高最后正常视图号与最长日志长度选出权威日志，截断少数派孤立未提交脏尾
         _, best_log, _ = max(do_vc_msgs, key=lambda item: (item[0], len(item[1])))
         best_commit = max(item[2] for item in do_vc_msgs)
-
-        for rid in quorum_ids:
-            rep = self.replicas[rid]
-            rep.log = list(best_log)
-            rep.commit_num = best_commit
-            rep.last_normal_view = new_view
-            rep.status = "NORMAL"
 ```
+
+- 备节点递增视图号进入切换状态，封堵旧视图主节点的任何滞留复制报文。
+- 已提交操作必在旧视图无空洞落盘于多数派副本，新主收集的多数派日志必包含完整已提交前缀。
+- 按 `(last_normal_view, len(log))` 词典序选出权威日志，无损保留已提交记录并截断孤立未提交尾部。
 :::
 
-新主收齐多数派 `DoViewChange` 后选取最高最后正常视图的最长日志，无损保留全部已提交指令并截断孤立脏尾。
+视图戳复制以显式递增视图号与连续无空洞日志前缀，奠定了现代领导者驱动共识引擎的标准骨架。
 
-## 复制拓扑与分布式共识协议防线对照
+## 多副本复制拓扑与分布式共识机制对照
 
-| 核心机制与协议 | 关键状态与定序拓扑 | 故障隐患与工程应对法则 |
+| 复制或共识机制 | 定序与读写路径 | 核心权衡与防故障法则 |
 |---|---|---|
-| 状态机与主备复制 | 确定性操作日志、主单点定序同步或异步 | 剥离本地时钟随机源，严禁无多数派仲裁自行升主 |
-| 链式复制与 CRAQ | 头写尾提交流水线、干净与脏多版本标记 | 脏读回查尾节点提交号，跨机架可用区反亲和放置 |
-| 法定人数与 Paxos | `2f+1` 多数派交集、`promised_n`、P2c 铁律 | 必沿用最高 `accepted_n` 已接受值，选主防双提议活锁 |
-| 视图戳复制（VR） | 视图号 `view`、连续 `op-number`、单轮广播 | 正常态 `1 RTT` 提交，切换取最高正常视图最长日志 |
-| 大规模共识存储 | 控制面数据面解耦、分片多共识组并行 | 轻量协调管元数据租约，细粒度分片组线性扩展吞吐 |
+| 主从与状态机复制 | 主剥离非确定源排定全序日志 | 半同步兼顾低延迟与零丢数，靠多数派防脑裂 |
+| 链式复制与 CRAQ | 首定序写、尾落盘全局提交 | 干净版任意节点本地强读，脏版回查尾提交号 |
+| 无主法定人数复制 | 写 $W$ 读 $R$（$W + R > N$） | 零选主停顿，靠读修复与反熵但缺严格全序 |
+| 单决议 Paxos | 两阶段投票与 $2f + 1$ 多数派 | 遵循 P2c 沿用最高 `accepted_n` 值，防活锁 |
+| 视图戳复制与分片组 | 稳态 1 RTT 提交、多组并行 | 切换取最高正常视图最长日志，多组线性扩展 |
 
-共识复制的核心数学原理就绪后，工业界广泛落地的 Raft 选举、快照与分布式协调锁服务将在第 4.3.4 节深入展开。
+建立状态机复制与多数派共识的安全基石后，第 4.3.4 节将深入拆解 Raft 选举、快照压缩、成员变更与分布式锁租约服务。
