@@ -1,47 +1,44 @@
-// 6.3.3 EfficientNet 单维度缩放饱和与三维复合缩放定律示意图。
+// 单维模型缩放精度饱和与 EfficientNet 三维复合缩放定律对照。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  let W = 13.96
 
-  // 基线网络 + 三个单维缩放 + 复合缩放共 5 列
-  let cw = 2.52
-  let gap = 0.34
+  // 左侧曲线面板
+  rect((0, 0), (9.50, 6.20), radius: 0.16, fill: slt_bg, stroke: 0.85pt + slt_s)
+  content((4.75, 5.76), anchor: "center", small[单维缩放饱和与三维复合缩放曲线])
 
-  let items = (
-    (0, [*基线模型* \ （$phi = 0$）],
-      [基准深度 $L$ \ 基准宽度 $C$ \ 分辨率 $H times W$],
-      [移动端搜索所得 \ 轻量基线骨干 \ EfficientNet-B0],
-      white, ink),
-    (1, [*仅放大宽度* \ （仅增 $w$）],
-      [深度保持 $L$ \ 通道扩为 $w C$ \ 分辨率保持不变],
-      [浅层细节丰富 \ 缺乏深层感受野 \ 精度迅速饱和],
-      warn.lighten(92%), warn),
-    (2, [*仅放大深度* \ （仅增 $d$）],
-      [层数扩为 $d L$ \ 通道保持 $C$ \ 分辨率保持不变],
-      [极深网络难优化 \ 跨层梯度易退化 \ 边际收益递减],
-      warn.lighten(92%), warn),
-    (3, [*仅升分辨率* \ （仅增 $r$）],
-      [层数与通道不变 \ 像素扩为 $r H times r W$ \ 算力按 $r^2$ 增长],
-      [细粒度像素增多 \ 固定层数与通道 \ 难覆全局大目标],
-      warn.lighten(92%), warn),
-    (4, [*三维复合缩放* \ （统一系数 $phi$）],
-      [$d = alpha^phi, space w = beta^phi$ \ $r = gamma^phi$ \ $alpha beta^2 gamma^2 approx 2$],
-      [更大图像配更深层 \ 与更宽特征通道 \ 帕累托前沿最优],
-      accent.lighten(88%), accent),
-  )
+  let ox = 1.55
+  let oy = 1.05
+  let aw = 7.25
+  let ah = 4.15
+  line((ox, oy), (ox + aw, oy), stroke: 0.85pt + ink, mark: arrow(ink))
+  line((ox, oy), (ox, oy + ah), stroke: 0.85pt + ink, mark: arrow(ink))
+  content((ox + aw / 2, 0.42), anchor: "center", tiny[相对乘加运算量（MACs 倍率）])
+  content((0.78, oy + ah - 0.45), anchor: "center", tiny[顶层\ 准确率])
 
-  for (idx, title, spec, effect, bg_c, st_c) in items {
-    let x = idx * (cw + gap)
-    unit(draw, (x, 4.12), (x + cw, 5.18), tiny(title), bg: bg_c, c: st_c, w: 0.85pt)
-    unit(draw, (x, 2.62), (x + cw, 3.92), tiny(spec), bg: white, c: st_c)
-    line((x + cw / 2, 4.12), (x + cw / 2, 3.92), stroke: 0.7pt + st_c)
-    line((x + cw / 2, 2.62), (x + cw / 2, 2.28), stroke: 0.75pt + st_c, mark: arrow(st_c))
-    unit(draw, (x, 1.12), (x + cw, 2.28), tiny(effect), bg: bg_c, c: st_c)
-  }
+  // 三条单维缩放饱和虚线
+  bezier((ox + 0.35, oy + 0.55), (ox + 6.75, oy + 1.85), (ox + 1.80, oy + 1.55), (ox + 4.30, oy + 1.80),
+    stroke: (paint: slt_s, thickness: 0.95pt, dash: "dashed"))
+  content((ox + 6.75, oy + 1.55), anchor: "east", tiny(text(fill: slt_s)[仅加深 $d$]))
 
-  unit(draw, (0, 0.02), (W, 0.92),
-    tiny[复合缩放总算力倍率约为 $d dot w^2 dot r^2 = (alpha beta^2 gamma^2)^phi approx 2^phi$ \ 结合渐进式分辨率训练与早期融合卷积（EfficientNetV2）可同步加快收敛],
-    bg: okc.lighten(92%), c: okc)
+  bezier((ox + 0.35, oy + 0.55), (ox + 6.75, oy + 2.35), (ox + 1.90, oy + 1.85), (ox + 4.30, oy + 2.30),
+    stroke: (paint: blue_s, thickness: 0.95pt, dash: "densely-dotted"))
+  content((ox + 6.75, oy + 2.10), anchor: "east", tiny(text(fill: blue_s)[仅加宽 $w$]))
+
+  bezier((ox + 0.35, oy + 0.55), (ox + 6.75, oy + 2.85), (ox + 2.00, oy + 2.15), (ox + 4.40, oy + 2.80),
+    stroke: (paint: org_s, thickness: 0.95pt, dash: "dashed"))
+  content((ox + 6.75, oy + 2.60), anchor: "east", tiny(text(fill: org_s)[仅提分辨率 $r$]))
+
+  // 复合缩放帕累托实线
+  bezier((ox + 0.35, oy + 0.55), (ox + 6.75, oy + 3.85), (ox + 2.10, oy + 2.45), (ox + 4.50, oy + 3.45),
+    stroke: 1.35pt + grn_s)
+  circle((ox + 0.35, oy + 0.55), radius: 0.10, fill: grn_s, stroke: none)
+  circle((ox + 3.15, oy + 2.66), radius: 0.10, fill: grn_s, stroke: none)
+  circle((ox + 6.75, oy + 3.85), radius: 0.10, fill: grn_s, stroke: none)
+  content((ox + 4.85, oy + 3.72), anchor: "east", tiny(text(fill: grn_s)[复合缩放]))
+
+  // 右侧公式与物理耦合卡片
+  box_node(draw, (9.95, 3.30), (16.05, 6.20), small[协同缩放幂次定律\ $d = alpha^phi, quad w = beta^phi, quad r = gamma^phi$\ 算力倍率 $(alpha dot beta^2 dot gamma^2)^phi approx 2^phi$], bg: grn_bg, c: grn_s)
+  box_node(draw, (9.95, 0.00), (16.05, 2.90), small[三维物理耦合机理\ 高分辨率需更深层扩感受野\ 并同步加宽通道纳细粒度纹理], bg: blue_bg, c: blue_s)
 })

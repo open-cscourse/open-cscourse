@@ -1,52 +1,66 @@
-// 大模型含离群激活通道下的 Wanda 与 SparseGPT 免微调剪枝机理对比图。
+// 大语言模型离群激活通道下的免微调剪枝机理对比
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  // 总宽 14.20 cm
 
-  // 左侧校准输入与权重张量
-  unit(draw, (0.0, 3.15), (3.85, 5.30),
-    align(center)[*校准激活 $X in RR^(N times d_"in")$*\
+  // 左侧校准输入与单行权重
+  box_node(draw, (0.0, 3.55), (5.00, 6.35),
+    [
+      #text(weight: "bold", fill: c_orange)[校准激活列范数] \
       #v(2pt)
-      #tiny[常规通道 $norm(X_0)_2 = 1.9$ \ 常规通道 $norm(X_1)_2 = 2.0$ \ #text(fill: warn)[*离群通道 $norm(X_3)_2 = 80.5$*]]],
-    bg: warn.lighten(93%), c: warn, w: 0.85pt)
+      #small[常规通道 $norm(X_0)_2 = 1.91$ \ 离群通道 $norm(X_3)_2 = 80.55$]
+    ],
+    bg: bg_orange, c: c_orange)
 
-  unit(draw, (0.0, 0.45), (3.85, 2.65),
-    align(center)[*线性层权重行 $W_(i, dot)$*\
+  box_node(draw, (0.0, 0.30), (5.00, 3.05),
+    [
+      #text(weight: "bold", fill: c_grey)[线性层权重行 $W_(i, dot)$] \
       #v(2pt)
-      #tiny[$W_(i, 0) = 0.45, space W_(i, 1) = -0.50$ \ $W_(i, 2) = 0.35, space$ #text(fill: accent)[*$W_(i, 3) = 0.18$*] \ 列 3 权重小但乘激活贡献最大]],
-    new: false, w: 0.85pt)
+      #small[$W_(i, 0) = 0.45, space W_(i, 1) = -0.50$ \ 离群列权重 $W_(i, 3) = 0.18$]
+    ],
+    bg: bg_grey, c: c_grey)
 
-  // 上分支 纯权重幅值剪枝
-  line((3.85, 2.10), (4.55, 4.35), stroke: 0.85pt + warn, mark: arrow(warn))
-  unit(draw, (4.55, 3.45), (9.10, 5.30),
-    align(center)[#text(fill: warn)[*纯权重幅值准则 $S_(i j) = |W_(i j)|$*]\
-      #v(2pt)
-      #tiny[仅观察静态权重，忽视输入激活尺度 \ 因 $|W_(i, 3)| = 0.18$ 最小而将该列置零 \ 丢失 $0.18 times 80.5$ 的核心输出分量]],
-    bg: warn.lighten(93%), c: warn, w: 0.85pt)
+  // 上分支 纯幅值剪枝
+  line((5.00, 2.25), (5.85, 4.75), stroke: 0.9pt + c_orange, mark: arrow(c_orange))
 
-  line((9.10, 4.38), (9.70, 4.38), stroke: 0.85pt + warn, mark: arrow(warn))
-  unit(draw, (9.70, 3.45), (14.10, 5.30),
-    align(center)[#text(fill: warn)[*免微调输出严重失真*]\
+  box_node(draw, (5.85, 3.55), (11.65, 6.35),
+    [
+      #text(weight: "bold", fill: c_orange)[纯权重幅值准则 $|W_(i j)|$] \
       #v(2pt)
-      #tiny[层重构误差 $norm(Y - hat(Y))_F^2$ 激增百倍 \ 大模型难承全量重训恢复开销 \ 语言建模困惑度急剧恶化]],
-    bg: warn.lighten(93%), c: warn, w: 0.85pt)
+      #small[忽视输入尺度，因 $0.18$ 最小而误删 \ 丢失 $0.18 times 80.55$ 主导输出项]
+    ],
+    bg: bg_orange, c: c_orange)
+
+  line((11.65, 4.95), (12.35, 4.95), stroke: 0.9pt + c_orange, mark: arrow(c_orange))
+
+  box_node(draw, (12.35, 3.55), (17.55, 6.35),
+    [
+      #text(weight: "bold", fill: c_orange)[免微调输出失真] \
+      #v(2pt)
+      #small[重构均方误差达 49.29 \ 文本生成困惑度急剧恶化]
+    ],
+    bg: bg_orange, c: c_orange)
 
   // 下分支 Wanda 与 SparseGPT
-  line((3.85, 4.00), (4.55, 1.95), stroke: 0.85pt + accent, mark: arrow(accent))
-  line((3.85, 1.55), (4.55, 1.55), stroke: 0.85pt + accent, mark: arrow(accent))
+  line((5.00, 4.45), (5.85, 2.15), stroke: 0.9pt + c_blue, mark: arrow(c_blue))
+  line((5.00, 1.55), (5.85, 1.55), stroke: 0.9pt + c_blue, mark: arrow(c_blue))
 
-  unit(draw, (4.55, 0.45), (9.10, 2.85),
-    align(center)[#text(fill: accent)[*激活感知免重训一次性剪枝*]\
+  box_node(draw, (5.85, 0.30), (11.65, 3.05),
+    [
+      #text(weight: "bold", fill: c_blue)[激活感知与二阶补偿] \
       #v(2pt)
-      #tiny[*Wanda* 按 $|W_(i j)| dot norm(X_j)_2$ 逐行打分 \ 离群列得分 $14.5$ 居首而被完整保留 \ *SparseGPT* 借 $H = X^top X + lambda I$ 二阶补偿]],
-    new: true, w: 0.9pt)
+      #small[Wanda 按 $|W_(i j)| norm(X_j)_2$ 保离群列 \ SparseGPT 借共享 $H^(-1)$ 逐列补偿]
+    ],
+    bg: bg_blue, c: c_blue)
 
-  line((9.10, 1.65), (9.70, 1.65), stroke: 0.85pt + ok_col, mark: arrow(ok_col))
-  unit(draw, (9.70, 0.45), (14.10, 2.85),
-    align(center)[#text(fill: ok_col)[*零梯度回传保持高精度*]\
+  line((11.65, 1.68), (12.35, 1.68), stroke: 0.9pt + c_green, mark: arrow(c_green))
+
+  box_node(draw, (12.35, 0.30), (17.55, 3.05),
+    [
+      #text(weight: "bold", fill: c_green)[零梯度保持高精度] \
       #v(2pt)
-      #tiny[无需反向传播或权重微调训练 \ 百亿模型单遍前向即可完成裁剪 \ 50% 或 2 比 4 稀疏下保持低困惑度]],
-    bg: ok_col.lighten(92%), c: ok_col, w: 0.85pt)
+      #small[Wanda 重构误差降至 0.31 \ 单遍前向即可完成百亿裁剪]
+    ],
+    bg: bg_green, c: c_green)
 })

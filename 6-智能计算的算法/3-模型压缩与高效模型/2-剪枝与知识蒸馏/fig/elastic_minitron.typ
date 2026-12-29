@@ -1,54 +1,61 @@
-// 弹性嵌套子网与剪枝加轻量恢复蒸馏衍生多尺寸模型族流程图。
+// 结构化深宽嵌套裁剪配合轻量恢复蒸馏衍生多档位模型族
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  // 总宽 14.20 cm
 
-  // 阶段 1 预训练全尺寸大模型或超网络
-  unit(draw, (0.0, 0.55), (3.10, 5.10),
-    align(center)[*预训练全尺寸网*\
+  // 阶段 1 预训练大模型
+  box_node(draw, (0.0, 0.45), (3.70, 6.15),
+    [
+      #text(weight: "bold", fill: c_grey)[全尺寸预训练网] \
       #v(4pt)
-      #tiny[层深 $L$ 层结构 \ 隐藏维 $d_"model"$ \ 注意力头数 $N_h$ \ 前馈中间维 $d_"ff"$ \ \ 承担一次预训练 \ 沉淀通用表征]],
-    new: false, w: 0.85pt)
+      #small[层深 $L$ 层结构 \ 隐藏维 $d_"model"$ \ 前馈维 $d_"ff"$ \ \ 仅需一次预训练]
+    ],
+    bg: bg_grey, c: c_grey)
 
-  line((3.10, 2.82), (3.65, 2.82), stroke: 0.85pt + accent, mark: arrow(accent))
+  line((3.70, 3.30), (4.35, 3.30), stroke: 0.9pt + c_blue, mark: arrow(c_blue))
 
-  // 阶段 2 激活重要性排序与双维结构化嵌套切分
-  rect((3.65, 0.55), (8.35, 5.10), radius: 0.12, fill: accent.lighten(94%), stroke: 0.9pt + accent)
-  content((6.00, 4.74), anchor: "center", text(fill: accent)[*校准重要性排序与嵌套结构裁剪*])
+  // 阶段 2 结构化深宽裁剪
+  rect((4.35, 0.45), (9.75, 6.15), radius: 0.16, fill: bg_blue.lighten(55%), stroke: 0.9pt + c_blue)
+  content((7.05, 5.62), anchor: "center", text(weight: "bold", fill: c_blue)[校准排序与深宽嵌套裁剪])
 
-  unit(draw, (3.88, 2.95), (8.12, 4.38),
-    align(center)[*层深维裁剪（Depth）*\
-      #tiny[评估去层前后输出相似度或困惑度 \ 整层剔除冗余度高的中后段网络层]],
-    bg: white, c: accent, w: 0.75pt)
+  box_node(draw, (4.70, 3.35), (9.40, 5.05),
+    [
+      #text(weight: "bold", fill: c_blue)[层深整层裁剪] \
+      #small[按去层前后相似度剔除冗余层]
+    ],
+    bg: white, c: c_blue, w: 0.75pt)
 
-  unit(draw, (3.88, 0.80), (8.12, 2.68),
-    align(center)[*宽度维嵌套切片（Width）*\
-      #tiny[按校准激活范数重排通道、头与神经元 \ 按前缀切片抽取 $W_"up" [: d', :]$ \ 保持完整稠密结构，无需稀疏掩码]],
-    bg: white, c: accent, w: 0.75pt)
+  box_node(draw, (4.70, 0.85), (9.40, 2.95),
+    [
+      #text(weight: "bold", fill: c_blue)[宽度前缀切片] \
+      #small[按激活范数重排通道与神经元 \ 直接切片收缩为纯稠密子矩阵]
+    ],
+    bg: white, c: c_blue, w: 0.75pt)
 
-  line((8.35, 2.82), (8.88, 2.82), stroke: 0.85pt + accent, mark: arrow(accent))
+  line((9.75, 3.30), (10.40, 3.30), stroke: 0.9pt + c_orange, mark: arrow(c_orange))
 
-  // 阶段 3 轻量知识蒸馏恢复
-  unit(draw, (8.88, 1.35), (11.28, 4.15),
-    align(center)[*轻量蒸馏恢复*\
+  // 阶段 3 轻量蒸馏恢复
+  box_node(draw, (10.40, 1.35), (13.65, 5.25),
+    [
+      #text(weight: "bold", fill: c_orange)[轻量蒸馏恢复] \
       #v(3pt)
-      #tiny[原大模型充当教师 \ 仅用极小比例词元 \ 软标签分布对齐 \ 快速弥合裁剪误差]],
-    bg: warn.lighten(93%), c: warn, w: 0.85pt)
+      #small[原基座充当教师 \ 仅用 1% 至 3% 词元 \ 弥合结构裁剪误差]
+    ],
+    bg: bg_orange, c: c_orange)
 
-  // 阶段 4 多算力终端模型族
-  line((11.28, 3.60), (11.82, 4.25), stroke: 0.8pt + ok_col, mark: arrow(ok_col))
-  line((11.28, 2.75), (11.82, 2.75), stroke: 0.8pt + ok_col, mark: arrow(ok_col))
-  line((11.28, 1.90), (11.82, 1.25), stroke: 0.8pt + ok_col, mark: arrow(ok_col))
+  // 阶段 4 多档位稠密模型族
+  line((13.65, 4.30), (14.35, 5.30), stroke: 0.85pt + c_green, mark: arrow(c_green))
+  line((13.65, 3.30), (14.35, 3.30), stroke: 0.85pt + c_green, mark: arrow(c_green))
+  line((13.65, 2.30), (14.35, 1.30), stroke: 0.85pt + c_green, mark: arrow(c_green))
 
-  unit(draw, (11.82, 3.75), (14.10, 4.95),
-    align(center)[#text(fill: ok_col)[*云端高吞吐子网*] \ #tiny[例如 8B 稠密模型]],
-    bg: ok_col.lighten(92%), c: ok_col, w: 0.75pt)
-  unit(draw, (11.82, 2.15), (14.10, 3.35),
-    align(center)[#text(fill: ok_col)[*工作站与车载网*] \ #tiny[例如 4B 稠密模型]],
-    bg: ok_col.lighten(92%), c: ok_col, w: 0.75pt)
-  unit(draw, (11.82, 0.55), (14.10, 1.75),
-    align(center)[#text(fill: ok_col)[*手机端侧紧凑网*] \ #tiny[例如 1.5B 稠密模型]],
-    bg: ok_col.lighten(92%), c: ok_col, w: 0.75pt)
+  box_node(draw, (14.35, 4.60), (17.60, 6.05),
+    small(text(weight: "bold", fill: c_green)[云端 8B 稠密子网]),
+    bg: bg_green, c: c_green)
+  box_node(draw, (14.35, 2.58), (17.60, 4.02),
+    small(text(weight: "bold", fill: c_green)[车载 4B 稠密子网]),
+    bg: bg_green, c: c_green)
+  box_node(draw, (14.35, 0.55), (17.60, 2.00),
+    small(text(weight: "bold", fill: c_green)[端侧 1.5B 稠密子网]),
+    bg: bg_green, c: c_green)
 })

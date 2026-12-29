@@ -1,73 +1,54 @@
-// 6.3.4 离散边独立训练、DARTS 连续松弛与单路径权重共享超网对比。
+// 连续松弛混合边与单路径权重共享超网的显存与前向对比。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  let pw = 4.34
-  let gap = 0.59
 
-  // 三个对比面板外框
-  let panels = (
-    (0 * (pw + gap), [*（a）离散采样独立训练*], ink),
-    (1 * (pw + gap), [*（b）DARTS 连续混合边*], accent),
-    (2 * (pw + gap), [*（c）单路径共享超网*], ok_col),
-  )
-  for (px, ptitle, pcol) in panels {
-    rect((px, 0.10), (px + pw, 5.55), radius: 0.12, fill: pcol.lighten(95%), stroke: 0.85pt + pcol)
-    content((px + pw / 2, 5.22), anchor: "center", small(text(fill: pcol)[#ptitle]))
-  }
+  // 左面板：连续松弛混合超网
+  rect((0.0, 0.0), (8.6, 6.3), radius: 0.16, fill: white, stroke: 0.85pt + blue_s)
+  content((4.3, 5.8), anchor: "center", text(fill: blue_s)[连续松弛混合超网])
 
-  // (a) 离散采样
-  let x0 = 0.0
-  circle((x0 + 0.75, 3.55), radius: 0.34, fill: white, stroke: 0.85pt + ink)
-  content((x0 + 0.75, 3.55), anchor: "center", small[$x_i$])
-  circle((x0 + 3.59, 3.55), radius: 0.34, fill: white, stroke: 0.85pt + ink)
-  content((x0 + 3.59, 3.55), anchor: "center", small[$x_j$])
+  circle((0.95, 3.55), radius: 0.45, fill: slate_f, stroke: 0.85pt + slate_s)
+  content((0.95, 3.55), anchor: "center", [$x_i$])
+  circle((7.55, 3.55), radius: 0.55, fill: blue_f, stroke: 0.85pt + blue_s)
+  content((7.55, 3.55), anchor: "center", [$overline(o)(x_i)$])
 
-  line((x0 + 1.07, 3.72), (x0 + 2.17, 4.45), (x0 + 3.27, 3.72), stroke: 1.3pt + warn, mark: arrow(warn))
-  content((x0 + 2.17, 4.67), anchor: "center", tiny(text(fill: warn)[*选中 `Conv 3x3`*]))
-  line((x0 + 1.09, 3.55), (x0 + 3.23, 3.55), stroke: (paint: ink.lighten(45%), thickness: 0.7pt, dash: "dashed"), mark: arrow(ink.lighten(45%)))
-  content((x0 + 2.17, 3.75), anchor: "center", tiny[`Conv 5x5`])
-  line((x0 + 1.07, 3.38), (x0 + 2.17, 2.65), (x0 + 3.27, 3.38), stroke: (paint: ink.lighten(45%), thickness: 0.7pt, dash: "dashed"), mark: arrow(ink.lighten(45%)))
-  content((x0 + 2.17, 2.43), anchor: "center", tiny[`Skip` 跳连])
+  box_node(draw, (2.1, 4.5), (6.4, 5.4), [$p_1 = 0.62$ 卷积 $3 times 3$], fill_c: blue_f, stroke_c: blue_s)
+  box_node(draw, (2.1, 3.1), (6.4, 4.0), [$p_2 = 0.25$ 卷积 $5 times 5$], fill_c: blue_f, stroke_c: blue_s)
+  box_node(draw, (2.1, 1.7), (6.4, 2.6), [$p_3 = 0.13$ 恒等跳连], fill_c: orange_f, stroke_c: orange_s)
 
-  unit(draw, (x0 + 0.25, 0.32), (x0 + pw - 0.25, 1.98),
-    align(center)[#tiny[控制器或进化种群采样离散子网 \ 每个子网从零初始化独立完整训练 \ 显存开销 $O(1)$，算力开销数千卡天 \ 奖励不可微，依赖黑盒策略更新]],
-    bg: white, c: ink.lighten(30%), w: 0.7pt)
+  line((1.32, 3.82), (2.1, 4.95), stroke: 1.4pt + blue_s, mark: arrow(blue_s))
+  line((6.4, 4.95), (7.10, 3.88), stroke: 1.4pt + blue_s, mark: arrow(blue_s))
+  line((1.40, 3.55), (2.1, 3.55), stroke: 0.95pt + blue_s, mark: arrow(blue_s))
+  line((6.4, 3.55), (7.00, 3.55), stroke: 0.95pt + blue_s, mark: arrow(blue_s))
+  line((1.32, 3.28), (2.1, 2.15), stroke: 0.8pt + orange_s, mark: arrow(orange_s))
+  line((6.4, 2.15), (7.10, 3.22), stroke: 0.8pt + orange_s, mark: arrow(orange_s))
 
-  // (b) DARTS 连续松弛
-  let x1 = pw + gap
-  circle((x1 + 0.75, 3.55), radius: 0.34, fill: white, stroke: 0.85pt + accent)
-  content((x1 + 0.75, 3.55), anchor: "center", small[$x_i$])
-  circle((x1 + 3.59, 3.55), radius: 0.34, fill: white, stroke: 0.85pt + accent)
-  content((x1 + 3.59, 3.55), anchor: "center", small[$overline(o)(x_i)$])
+  box_node(draw, (0.6, 0.35), (8.0, 1.35),
+    [全分支同时驻留显存 $O(|cal(O)|)$],
+    fill_c: slate_f, stroke_c: slate_s)
 
-  line((x1 + 1.07, 3.72), (x1 + 2.17, 4.45), (x1 + 3.27, 3.72), stroke: 1.5pt + accent, mark: arrow(accent))
-  content((x1 + 2.17, 4.67), anchor: "center", tiny(text(fill: accent)[$p_1 = 0.62$ `Conv 3x3`]))
-  line((x1 + 1.09, 3.55), (x1 + 3.23, 3.55), stroke: 0.9pt + accent, mark: arrow(accent))
-  content((x1 + 2.17, 3.76), anchor: "center", tiny(text(fill: accent)[$p_2 = 0.25$ `Conv 5x5`]))
-  line((x1 + 1.07, 3.38), (x1 + 2.17, 2.65), (x1 + 3.27, 3.38), stroke: 0.75pt + accent, mark: arrow(accent))
-  content((x1 + 2.17, 2.43), anchor: "center", tiny(text(fill: accent)[$p_3 = 0.13$ `Skip`]))
+  // 右面板：单路径权重共享超网
+  rect((9.2, 0.0), (17.8, 6.3), radius: 0.16, fill: white, stroke: 0.85pt + green_s)
+  content((13.5, 5.8), anchor: "center", text(fill: green_s)[单路径权重共享超网])
 
-  unit(draw, (x1 + 0.25, 0.32), (x1 + pw - 0.25, 1.98),
-    align(center)[#tiny[$overline(o)(x) = sum_o "Softmax"(alpha)_o dot o(x)$ \ 训练集更权重 $w$，验证集更架构 $alpha$ \ 全分支驻留致显存膨胀 $|cal(O)|$ 倍 \ 后期易发生跳连坍塌与离散鸿沟]],
-    bg: white, c: accent, w: 0.7pt)
+  circle((10.15, 3.55), radius: 0.45, fill: slate_f, stroke: 0.85pt + slate_s)
+  content((10.15, 3.55), anchor: "center", [$x_i$])
+  circle((16.85, 3.55), radius: 0.45, fill: green_f, stroke: 0.85pt + green_s)
+  content((16.85, 3.55), anchor: "center", [$x_j$])
 
-  // (c) 单路径共享超网 (SPOS / ProxylessNAS)
-  let x2 = 2 * (pw + gap)
-  circle((x2 + 0.75, 3.55), radius: 0.34, fill: white, stroke: 0.85pt + ok_col)
-  content((x2 + 0.75, 3.55), anchor: "center", small[$x_i$])
-  circle((x2 + 3.59, 3.55), radius: 0.34, fill: white, stroke: 0.85pt + ok_col)
-  content((x2 + 3.59, 3.55), anchor: "center", small[$x_j$])
+  box_node(draw, (11.35, 4.5), (15.65, 5.4), [共享分支本步休眠], fill_c: slate_f, stroke_c: slate_s, dash: "dashed")
+  box_node(draw, (11.35, 3.1), (15.65, 4.0), [单路采样激活更新], fill_c: green_f, stroke_c: green_s)
+  box_node(draw, (11.35, 1.7), (15.65, 2.6), [共享分支本步休眠], fill_c: slate_f, stroke_c: slate_s, dash: "dashed")
 
-  line((x2 + 1.07, 3.72), (x2 + 2.17, 4.45), (x2 + 3.27, 3.72), stroke: (paint: grey.darken(35%), thickness: 0.75pt, dash: "dashed"), mark: arrow(grey.darken(35%)))
-  content((x2 + 2.17, 4.67), anchor: "center", tiny[共享权重（本步休眠）])
-  line((x2 + 1.09, 3.55), (x2 + 3.23, 3.55), stroke: 1.5pt + ok_col, mark: arrow(ok_col))
-  content((x2 + 2.17, 3.78), anchor: "center", tiny(text(fill: ok_col)[*本步激活单条路径*]))
-  line((x2 + 1.07, 3.38), (x2 + 2.17, 2.65), (x2 + 3.27, 3.38), stroke: (paint: grey.darken(35%), thickness: 0.75pt, dash: "dashed"), mark: arrow(grey.darken(35%)))
-  content((x2 + 2.17, 2.43), anchor: "center", tiny[共享权重（本步休眠）])
+  line((10.52, 3.82), (11.35, 4.95), stroke: (paint: slate_s, thickness: 0.75pt, dash: "dashed"))
+  line((15.65, 4.95), (16.48, 3.82), stroke: (paint: slate_s, thickness: 0.75pt, dash: "dashed"))
+  line((10.60, 3.55), (11.35, 3.55), stroke: 1.5pt + green_s, mark: arrow(green_s))
+  line((15.65, 3.55), (16.40, 3.55), stroke: 1.5pt + green_s, mark: arrow(green_s))
+  line((10.52, 3.28), (11.35, 2.15), stroke: (paint: slate_s, thickness: 0.75pt, dash: "dashed"))
+  line((15.65, 2.15), (16.48, 3.28), stroke: (paint: slate_s, thickness: 0.75pt, dash: "dashed"))
 
-  unit(draw, (x2 + 0.25, 0.32), (x2 + pw - 0.25, 1.98),
-    align(center)[#tiny[全部候选子网嵌入同一超网共享参数 \ 每步仅采样单路径或双路径载入显存 \ 显存回落至 $O(1)$，支持大图无代理 \ 解耦超网训练与后续硬件约束寻优]],
-    bg: white, c: ok_col, w: 0.7pt)
+  box_node(draw, (9.8, 0.35), (17.2, 1.35),
+    [单步仅载入单路显存 $O(1)$],
+    fill_c: green_f, stroke_c: green_s)
 })
