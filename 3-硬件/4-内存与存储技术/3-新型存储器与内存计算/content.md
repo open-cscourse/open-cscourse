@@ -1,51 +1,35 @@
 # 新型存储器与内存计算
 
-在第 3.4.1 节与第 3.4.2 节中，现代存储体系呈现出鲜明的二元割裂。动态随机存取存储器（DRAM）支持字节级寻址与数十纳秒访存，却因电容漏电需周期性刷新，十纳米级微缩受阻且待机刷新功耗高企；NAND 闪存虽提供太字节级非易失容量，却受制于块擦除机理与数十微秒读取延迟，无法直接挂载于内存总线响应加载与存储指令。与此同时，以处理器为中心的架构正遭遇严峻的“内存墙”（memory wall）[^wulf-memwall]。在大数据分析与大语言模型推理中，数据经狭窄片外引脚搬入处理器的能耗达每比特百余皮焦（$\text{pJ}$），高出片上浮点乘加两个数量级以上，逾六成系统能耗被单纯的数据搬运所消耗。如何依托新型非易失介质与高速互连弥合主存与外存的容量鸿沟，并将计算下沉至存储内部或近旁以打破片外带宽枷锁，正是本小节探讨的双重核心问题。
+在现代通用计算节点中，将 64 比特操作数从片外第五代双倍数据速率同步动态随机存取存储器（double data rate fifth-generation synchronous dynamic random-access memory，简称 DDR5 DRAM，按时钟双沿同步传输数据的第五代主存芯片）经主板通道搬入中央处理器（central processing unit，简称 CPU）寄存器，约消耗 6.4 至 12.8 纳焦（$\text{nJ}$）能量，整条 64 字节缓存行搬运更达 50 至 100 $\text{nJ}$；而在先进制程片上算术单元内执行一次 64 位浮点融合乘加仅耗能 1 至 2 皮焦（$\text{pJ}$），32 位整数加法低至 0.1 $\text{pJ}$。搬运操作数的能耗高出算术运算本身百倍以上，逾六成系统总功耗消磨在跨越片外引脚的数据往返途中，构成制约吞吐与能效的“内存墙”（memory wall，处理器算力增速长期快于主存带宽与延迟演进所造成的访存瓶颈）[^343-wulf-memwall]。与此同时，传统存储介质正逼近微缩极限。第 3.4.1 节的单晶体管单电容 DRAM 因微小电容漏电，每 32 至 64 毫秒必须全片刷新，十纳米级节点深宽比受阻且刷新功耗高企；第 3.4.2 节的与非型闪存（not-and flash memory，简称 NAND 闪存）虽具太字节级非易失容量，却受制于块擦除机理与数十微秒读延迟，无法挂载于内存总线响应字节级 `load` 与 `store` 指令。面对容量鸿沟与搬运能耗倒挂，现代体系结构一面引入字节可寻址新型非易失介质与高速池化互连重构容量层次，一面将计算下沉至存储阵列内部或近旁逻辑层以就地消解数据搬运。
 
-[^wulf-memwall]: “内存墙”概念由 William A. Wulf 与 Sally A. McKee 于 1995 年在《Hitting the Memory Wall, Implications of the Obvious》中提出，指出处理器算力增速持续快于主存带宽与延迟演进，终将使系统吞吐受制于片外访存。
+[^343-wulf-memwall]: “内存墙”概念由 William A. Wulf 与 Sally A. McKee 于 1995 年在《Hitting the Memory Wall, Implications of the Obvious》中提出，揭示了片外主存带宽与延迟演进滞后对系统吞吐的刚性制约。
 
-本小节预先确立三点术语约定。第一，在广义的内存计算（processing in memory，简称 PIM）中严格区分两条路线，利用存储单元与阵列的模拟电路物理特性原位完成数据拷贝、逻辑或乘加运算的机制称为“存内计算”（processing-using-memory，简称 PUM，亦称用存计算），而在三维堆叠存储逻辑层或内存模块缓冲芯片上紧邻存储体集成数字处理核的架构称为“近存计算”（processing-near-memory，简称 PNM）[^mutlu-pim]；第二，区分器件层的“非易失存储器”（non-volatile memory，简称 NVM）与系统软件层的“持久内存”（persistent memory，简称 PM），即便介质断电不丢数据，只要中央处理器（CPU）主机片上高速缓存仍是易失的，软件就必须遵循显式刷回与顺序栅栏协议方可兑现崩溃一致性；第三，配套仓库 `code/nvm_pim_sim.py` 为剥离寄生噪声细节、定量刻画磨损抑制、崩溃恢复、子阵列电荷表决与近存卸载边界的教学示意模型。全节按四步脉络展开，逻辑结构如下图所示。
+## 非易失存储单元阻态机理与异构混合主存
 
-[^mutlu-pim]: 存内计算（PUM）与近存计算（PNM）的体系化分类详见 Onur Mutlu、Saugata Ghose、Juan Gómez-Luna 与 Rachata Ausavarungnirun 于 2022 年发表的综述《A Modern Primer on Processing in Memory》。
+新型非易失存储器（non-volatile memory，简称 NVM，无需供电刷新即可长久保存数据且支持字节级随机寻址的固态存储介质）摆脱了易漏电的电荷束缚机制，改用原子晶格排列相态、铁磁电子自旋取向或氧化物导电通道通断等稳定物理阻态编码二进制位，将读延迟推进至数十至百余纳秒，三类代表单元的阻态机理如下图所示。
 
-![本小节的逻辑结构导图。围绕如何利用字节可寻址新型介质与池化解聚突破容量鸿沟、并依托存内与近存计算消除片外数据搬运墙这一双重追问，依次剖析新型非易失存储器与混合内存、持久内存崩溃一致性与 CXL 内存池化、DRAM 子阵列批量位运算与模拟交叉阵列，以及近存计算系统支撑与卸载收益边界。](fig/roadmap.svg){width=94%}
+![相变、自旋磁阻与阻变存储单元分别依托硫系晶态切换、磁隧道结自旋翻转与导电细丝通断实现字节级非易失存储，高密度器件伴随读写不对称与有限写耐久约束。](fig/nvm_cells.svg){width=92%}
 
-第一部分将剖析相变、磁阻、阻变与铁电存储器依托电阻态或极化态保存数据的物理机制，分析读写不对称与有限写耐久约束及控制器磨损抑制编码，并对比 DRAM 与 NVM 异构混合内存中“硬件透明缓存”与“操作系统冷热页迁移分层”的容量与延迟权衡。
+第一类高密度主存扩展器件是相变存储器（phase-change memory，简称 PCM，利用硫系化合物晶态与非晶态间巨大电阻差存数的非易失器件）[^343-lee-pcm]，介质多为锗锑碲合金（$\text{Ge}_2\text{Sb}_2\text{Te}_5$，简称 GST），靠底部加热电极注入焦耳热脉冲可逆切换相态。复位写 0（Reset）施加短促大电流将局部加热至 600 摄氏度熔点以上再骤冷淬火，冻结为高阻无序“非晶态”（amorphous state）；置位写 1（Set）施加百余纳秒中等电流在结晶温区退火，重排为低阻有序“晶态”（crystalline state）。两态电阻比跨越 $10^2$ 至 $10^4$ 倍，可通过部分结晶实现单单元多比特存储，曾大规模商用的三维交叉点存储器（3D XPoint，如 Intel Optane）即基于此类硫系相变介质。
 
-第二部分将揭示易失处理器缓存后台乱序驱逐给持久内存带来的崩溃损坏陷阱，阐明结合显式缓存行写回、存储顺序栅栏与预写撤销日志的原子持久化协议，并介绍依托高速一致性互连跨服务器解聚与池化远端内存的系统架构。
+[^343-lee-pcm]: 相变存储器作为可扩展主存架构的奠基研究详见 Benjamin C. Lee、Engin Ipek、Onur Mutlu 与 Doug Burger 于 2009 年在 ISCA 发表的《Architecting Phase Change Memory as a Scalable DRAM Alternative》。
 
-第三部分将聚焦原位存内计算（PUM），拆解跳过外部总线的 DRAM 同子阵列整行快速拷贝（RowClone）与三行同时激活电荷共享多数表决按位逻辑（Ambit），并分析阻变交叉开关阵列基于基尔霍夫定律的模拟矩阵向量乘机理及模数转换器面积功耗与电导漂移瓶颈。
+第二类高速高耐久器件是磁阻随机存取存储器（magnetoresistive random-access memory，简称 MRAM，靠铁磁薄膜磁化方向调控隧穿电阻的磁性存储器）。核心磁隧道结（magnetic tunnel junction，简称 MTJ，一纳米氧化镁绝缘势垒层夹在固定磁化参考层与可翻转自由层之间的纳米结构）在两层磁化平行时呈低隧穿电阻，反平行时呈高阻。自旋转移矩磁阻存储器（spin-transfer torque MRAM，简称 STT-MRAM）令自旋极化电流穿过势垒层翻转自由层；自旋轨道矩磁阻存储器（spin-orbit torque MRAM，简称 SOT-MRAM）增设重金属底线构筑三端读写分离通路，免除势垒层大电流老化，实现数纳秒读写与逾 $10^{12}$ 次写耐久，适合替代高静态漏电的片上静态随机存取存储器（static random-access memory，简称 SRAM，六晶体管双稳态锁存高速易失缓存）。
 
-第四部分将探讨数字近存计算（PNM），介绍三维堆叠内存逻辑层与内存模块近存核形态，剖析虚拟地址转换、缓存一致性及消除跨体地址交错打散三大架构支持，并结合算术强度与主机末级缓存容量定量刻画近存卸载在大模型解码、图遍历、列扫描过滤与嵌入查表中的收益边界。
-
-读完本小节，读者应当能够阐明主流新型非易失存储器的阻态机理、读写不对称特征及两类混合内存架构的优劣；能够解释持久内存的易失缓存崩溃一致性陷阱并运用 `clwb`、`sfence` 与预写日志保障原子更新，说明 CXL 内存池化如何消除内存搁浅；能够推导 DRAM 整行拷贝与三行电荷多数表决门的物理机理，分析模拟交叉阵列的外围转换与精度瓶颈；能够阐述近存计算的三大架构支持并定量判定给定负载的卸载收益（正文末尾附有简明参考解答，供学完对照自检）。
-
-## 新型非易失存储器物理机理与混合内存架构
-
-传统 DRAM 与闪存受困于电荷漏电或高压隧穿擦写，难以兼顾百纳秒读写与断电保持。新型非易失存储器（NVM）改用原子晶态、电子自旋或晶格极化表征二进制位，在支持字节级寻址与非易失保持的同时将读延迟推进至数十至百余纳秒，代表器件机理与混合内存架构如下图所示。
-
-![新型非易失存储单元物理机制对比与异构混合内存架构图。左栏对比相变存储器晶态与非晶态热致阻变、磁阻存储器磁隧道结自旋平行与反平行阻变、以及阻变与铁电存储器的物理开关机理与读写不对称特征；右栏对比将 DRAM 作为硬件透明片外缓存与将其纳入统一物理地址空间实施操作系统冷热页分层的两种混合内存架构。](fig/nvm_hybrid.svg){width=94%}
-
-第一类高密度器件是相变存储器（phase-change memory，简称 PCM）[^lee-pcm]，介质为锗锑碲合金（$\text{Ge}_2\text{Sb}_2\text{Te}_5$，简称 GST）等硫系化合物，靠焦耳热脉冲可逆切换固体相态。写 `0`（`Reset`）施加短促大电流将材料加热至 `600 °C` 熔点以上再骤冷淬火，冻结为高阻无序“非晶态”（amorphous state）；写 `1`（`Set`）施加百余纳秒中等电流在结晶温度区间退火，重排为低阻有序“晶态”（crystalline state）。两态电阻跨越 $10^2$ 至 $10^4$ 倍，可通过部分结晶支持单单元多比特存储，曾大规模商用的三维交叉点（3D XPoint，如 Intel Optane）即基于此类相变介质。
-
-[^lee-pcm]: 相变存储器作为可扩展主存架构的奠基研究，见 Benjamin C. Lee、Engin Ipek、Onur Mutlu 与 Doug Burger 于 2009 年在 ISCA 发表的《Architecting Phase Change Memory as a Scalable DRAM Alternative》。
-
-第二类高速高耐久器件是磁阻随机存取存储器（magnetoresistive random-access memory，简称 MRAM）。其核心磁隧道结（magnetic tunnel junction，简称 MTJ）由氧化镁绝缘势垒层夹在固定磁化的参考层与可翻转的自由层之间构成，两层磁化平行时隧穿电阻低，反平行时电阻高。自旋转移矩磁阻存储器（spin-transfer torque MRAM，简称 STT-MRAM）靠穿过势垒层的自旋极化电流翻转自由层；自旋轨道矩磁阻存储器（spin-orbit torque MRAM，简称 SOT-MRAM）引入三端重金属底线分离读写通路，免除势垒层高压老化，将写延迟压入数纳秒且耐久逾 $10^{12}$ 次，适合替代高漏电大容量片上 SRAM 缓存。
-
-第三类交叉结构器件涵盖阻变随机存取存储器（resistive random-access memory，简称 ReRAM）与铁电随机存取存储器（ferroelectric random-access memory，简称 FeRAM）。ReRAM 在过渡金属氧化物内靠电场聚拢贯通（`Set` 低阻）或熔断（`Reset` 高阻）氧空位导电细丝（conductive filament），单元面积可达 $4F^2$ 并契合模拟交叉阵列；FeRAM 及氧化铪基铁电场效应晶体管（FeFET）利用铁电剩余极化翻转调控阈值电压，兼具低写能耗与高速切换。主流存储器关键指标对比如下表所示。
+第三类交叉点器件包括阻变随机存取存储器（resistive random-access memory，简称 ReRAM，靠氧化物内氧空位导电细丝贯通与熔断切换高低阻的两端器件）与铁电随机存取存储器（ferroelectric random-access memory，简称 FeRAM，靠铁电晶格剩余极化翻转存数的器件）。ReRAM 单元面积可缩至 $4F^2$（$F$ 为特征尺寸），契合高密模拟乘加阵列；氧化铪基铁电场效应晶体管（ferroelectric field-effect transistor，简称 FeFET，将铁电层嵌入栅介质调控阈值电压的三端器件）则兼具低写功耗与快速翻转。主流存储介质与三比特每单元（triple-level cell，简称 TLC，单浮栅划分八个电压区间存三比特的闪存形态）NAND 闪存的定量对比如下表所示。
 
 | 存储介质类型 | 最小寻址与擦写粒度 | 典型读延迟量级 | 典型写延迟量级 | 单元写耐久次数上限 | 待机数据保持与静态功耗特征 |
 |---|---|---|---|---|---|
-| SRAM（6T 单元） | 字节级原地读写 | `0.5` 至 `5 ns` | `0.5` 至 `5 ns` | 逾 $10^{16}$ 次 | 易失，无需刷新但亚阈值静态漏电高 |
-| DRAM（1T1C 单元） | 字节级原地读写 | `30` 至 `60 ns` | `30` 至 `60 ns` | 逾 $10^{15}$ 次 | 易失，每 `32` 至 `64 ms` 全片周期刷新 |
-| STT / SOT-MRAM | 字节级原地覆写 | `3` 至 `25 ns` | `3` 至 `35 ns` | $10^{12}$ 至 $10^{15}$ 次 | 非易失，零刷新功耗，单元面积略大于 DRAM |
-| PCM（硫系相变） | 字节级原地覆写 | `60` 至 `150 ns` | `150` 至 `1000 ns` | $10^7$ 至 $10^9$ 次 | 非易失，零刷新功耗，伴随长时阻值漂移 |
-| ReRAM（氧化物阻变） | 字节级原地覆写 | `20` 至 `100 ns` | `50` 至 `500 ns` | $10^6$ 至 $10^{10}$ 次 | 非易失，零刷新功耗，适合高密度交叉阵列 |
-| NAND 闪存（TLC） | 页读写、块擦除 | `30` 至 `80 us` | `300` 至 `1500 us` | $10^3$ 至 $10^4$ 次 | 非易失，零静态功耗，不支持总线字节寻址 |
+| SRAM（6T 单元） | 字节级原地读写 | 0.5 至 5 ns | 0.5 至 5 ns | 逾 $10^{16}$ 次 | 易失，无需刷新但亚阈值静态漏电高 |
+| DRAM（1T1C 单元） | 字节级原地读写 | 30 至 60 ns | 30 至 60 ns | 逾 $10^{15}$ 次 | 易失，每 32 至 64 ms 全片周期刷新 |
+| STT / SOT-MRAM | 字节级原地覆写 | 3 至 25 ns | 3 至 35 ns | $10^{12}$ 至 $10^{15}$ 次 | 非易失，零刷新功耗，单元面积略大于 DRAM |
+| PCM（硫系相变） | 字节级原地覆写 | 60 至 150 ns | 150 至 1000 ns | $10^7$ 至 $10^9$ 次 | 非易失，零刷新功耗，伴随长时阻值漂移 |
+| ReRAM（氧化物阻变） | 字节级原地覆写 | 20 至 100 ns | 50 至 500 ns | $10^6$ 至 $10^{10}$ 次 | 非易失，零刷新功耗，契合高密度交叉阵列 |
+| NAND 闪存（TLC） | 页读写、块擦除 | 30 至 80 us | 300 至 1500 us | $10^3$ 至 $10^4$ 次 | 非易失，零静态功耗，不支持总线字节寻址 |
 
-以 PCM 与高密度 ReRAM 为代表的大容量 NVM 普遍存在两项短板。一是读写不对称性（read-write asymmetry），写延迟达读延迟的数倍至十倍，且高写电流限制了并发写位数；二是有限写耐久度（finite write endurance），$10^7$ 至 $10^9$ 次写脉冲后易永久失效。为此，内存控制器除实施代数移位磨损均衡（如 Start-Gap）外，常采用“读后差分写”叠加“按需翻转写”（Flip-N-Write）编码[^cho-fnw]。写入前控制器先读旧值比较，仅向变化位施写脉冲；若翻转位超字宽一半，则整字取反存入并将 `1` 比特反转标志置 `1`（读出时透明还原），如下列 `code/nvm_pim_sim.py` 代码所示。
+PCM 与高密度 ReRAM 普遍存在两项物理约束。其一是读写不对称性（read-write asymmetry），退火或细丝重塑使写延迟达读延迟的数倍至十倍，高写电流也限制了并发写位数；其二是有限写耐久度（finite write endurance），$10^7$ 至 $10^9$ 次写脉冲后单元易永久失效。为此，内存控制器除实施代数地址移位磨损均衡（如 Start-Gap 轮转）外，还在写入通路上采用“读后差分比较”配“按需翻转写”（Flip-N-Write，增设一比特反转标志位确保单次物理翻转永不超过字宽一半的编码机制）[^343-cho-fnw]。控制器写前先读旧值比对，仅向变化位施写脉冲；若变化位超字宽一半，则整字取反存入并将 1 比特反转标志置 1，读出时由硬件透明还原，下面的函数 `diff_flip_n_write` 给出了该编码实现。
 
-[^cho-fnw]: 按需翻转写编码详见 Sangyeun Cho 与 Hyunjin Lee 于 2009 年在 MICRO 发表的《Flip-N-Write, A Simple Deterministic Technique to Improve PRAM Write Performance, Energy and Endurance》。
+[^343-cho-fnw]: 按需翻转写编码详见 Sangyeun Cho 与 Hyunjin Lee 于 2009 年在 MICRO 发表的《Flip-N-Write, A Simple Deterministic Technique to Improve PRAM Write Performance, Energy and Endurance》。
 
 ```python
 def diff_flip_n_write(old_word, new_word, old_inv=0, width_bits=64):
@@ -60,21 +44,25 @@ def diff_flip_n_write(old_word, new_word, old_inv=0, width_bits=64):
     return new_word & mask, 0, diff_direct
 ```
 
-如 `code/test.py` 验证，将 `64` 位全 `0` 改写为全 `1` 时物理翻转从 `64` 次骤降至 `1` 次（仅写标志位）；任意 `44` 位变更也被压降至 `21` 次，把单次物理翻转严格封顶在 `32` 位以内，使写电流减半、等效寿命倍增。
+对 64 位字而言，旧值全 0 改写为全 1 时，原数据位保持不动而仅翻转 1 个标志位，物理翻转从 64 次降至 1 次；任意 44 位变更也被压降至 21 次。单次物理写翻转被严格封顶在 32 位以内，使瞬时峰值写电流减半、同一电源预算下的并发写吞吐翻倍，并将热点单元的等效磨损寿命延长一倍以上。在实际非易失内存控制器中，这一细粒度编码还与粗粒度行级磨损均衡协同工作，控制器内部仅维护一个行偏移寄存器与一个空泡指针，每累积固定次数的行写入便将空泡行向前轮转一步，无需在芯片内维护庞大的地址重映射表，即可将恶意局部循环的数百万次集中覆写均匀摊平到整个存储体的数万条物理行上。
 
-为兼顾速度与容量，服务器常将少量高速 DRAM 与大容量 NVM 组成如前图右栏所示的异构混合内存（hybrid memory），分为两种模式。第一种是硬件透明缓存模式（如 Optane Memory Mode），DRAM 对软件不可见，由控制器管理作大容量片外写回缓存（常把标签存入 DRAM 纠错扩展域）。其优势是操作系统与应用零改动透明扩容并吸收高频写磨损，代价是牺牲了全部 DRAM 可见容量，且缓存缺失时必须先读 DRAM 查标签再串行读 NVM，冷数据承受双重叠加延迟。第二种是统一平面编址与操作系统冷热页分层模式，DRAM 与 NVM 同处单一物理地址空间并暴露为不同距离的非统一内存访问（NUMA）节点。操作系统（第 4.1 节）依托性能计数器采样与页表访问脏位监控冷热，将热页与写密集页提升（promote）至快层 DRAM，将温冷只读页降级（demote）至慢层 NVM。该模式保留了两层容量之和且无标签串联延迟，代价是需承担整页迁移拷贝、页表重映射与多核地址转换快表击落（TLB shootdown）开销。
+为兼顾 DRAM 的高速耐久与 NVM 的大容量低成本，服务器常将两者组成异构混合主存（hybrid main memory），演化出下图所示的两种架构。
 
-## 持久内存崩溃一致性与 CXL 内存池化解聚
+![异构混合主存分为硬件透明 DRAM 写回缓存模式，以及统一平面编址下由操作系统实施冷热页采样提升与降级的双层模式。](fig/hybrid_memory.svg){width=92%}
 
-平面编址的非易失存储器支持直接访问映射（direct access，简称 DAX），允许进程通过 `mmap` 绕过内核页缓存与块设备栈（第 3.4.2 节），直接用普通 `load` 与 `store` 指令以字节粒度原地更新持久数据结构，构成“持久内存”（PM）编程模型。然而这也引入了易失处理器缓存导致的崩溃一致性陷阱，其机理与跨节点池化解聚架构如下图所示。
+第一种是硬件透明缓存模式（如 Optane Memory Mode）。DRAM 对软件不可见，由内存控制器托管为片外写回缓存，并将标签嵌入 DRAM 纠错码（error-correcting code，简称 ECC，利用冗余校验位检测并纠正比特错误的编码域）扩展字节。该模式让应用零改动扩容并吸收高频写磨损，代价是损失全部 DRAM 可见容量，且未命中时须先读 DRAM 查标签再串行读 NVM，冷数据承受两级叠加延迟。第二种是统一平面编址与操作系统冷热页迁移模式。两层介质并列编入同一物理地址空间，暴露为不同距离的非统一内存访问（non-uniform memory access，简称 NUMA，访问不同内存节点具有不同延迟带宽的架构模型）节点。操作系统（第 4.1 节）通过采样访存热度与页表访问脏位，将热页与写密集页提升（promote）至快层 DRAM，将温冷只读页降级（demote）至慢层 NVM。该模式保留两层容量之和且直访无标签延迟，代价是跨层迁移 4 千字节（$\text{KiB}$）页时需承担整页拷贝、页表重映射及多核地址转换快表（translation lookaside buffer，简称 TLB，片上缓存虚拟页到物理页帧映射的高速查找表）刷新开销。
 
-![持久内存易失缓存崩溃一致性协议与基于 CXL.mem 的跨节点内存池化解聚架构图。左栏展示易失 CPU 多级缓存后台乱序驱逐如何导致断电后元数据悬空损坏，以及显式 `clwb` 刷回配合 `sfence` 存储栅栏将预写日志有序推入 ADR 掉电保护持久化域的恢复协议；右栏展示多台主机经 CXL 交换机以缓存行粒度共享远端内存池以消除单机内存搁浅。](fig/pmem_cxl.svg){width=94%}
+## 持久内存崩溃一致性与 CXL 内存池化解耦
 
-隐患根源在于处理器多级 SRAM 高速缓存仍是易失的，且**硬件后台驱逐脏缓存行的顺序取决于地址集合冲突与替换热度，与程序指令写入顺序完全无关**。设程序先后执行 `payload = 999` 与 `valid = 1` 且两者分属不同缓存行；若 `valid = 1` 率先被挤出末级缓存落入持久内存，而 `payload = 999` 仍滞留易失缓存时突发断电，重启后恢复程序便会读到 `valid = 1` 却指向旧值 `100` 的静默数据损坏。
+平面编址 NVM 支持操作系统启用直接访问映射（direct access，简称 DAX，绕过内核页缓存将持久内存物理页直映入用户虚拟地址空间的机制）。进程调用 `mmap` 后无需经历传统块设备栈双重拷贝（对比第 3.4.2 节），直接用普通 `load` 与 `store` 指令以字节粒度原地修改持久数据结构，构成“持久内存”（persistent memory，简称 PM）编程模型。然而片上易失缓存会带来严峻的崩溃一致性风险，其保序协议与跨节点池化架构如下图所示。
 
-为此，服务器主板划定了异步 DRAM 刷新（asynchronous DRAM refresh，简称 ADR）掉电保护持久化域，由板载保持电容确保断电瞬间将内存控制器写挂起队列（WPQ）内的残余数据全部刷入非易失介质（扩展至末级缓存的 eADR 因后备电池成本高昂而较少普及）。软件须借助两类指令按序将数据推入 ADR 域。第一类是显式缓存行刷回指令，相比串行失效的 `clflush` 与异步失效的 `clflushopt`，专用缓存行写回指令 `clwb`（cache line write back）在异步写回脏行的同时保留缓存干净副本以利后续读取命中；第二类是存储顺序栅栏 `sfence`（store fence），强制等待此前发起的所有 `clwb` 均抵达 ADR 域后才放行后续写入。跨越多缓存行的复杂更新还须叠加事务日志[^izraelevitz-pm]，`code/nvm_pim_sim.py` 展示了基于预写撤销日志（Undo WAL）的崩溃原子更新实现。
+![左栏对比易失处理器缓存乱序驱逐陷阱与显式写回配存储栅栏的持久化协议，右栏展示依托 CXL.mem 缓存行直访消除搁浅内存的跨节点共享池。](fig/pmem_cxl.svg){width=92%}
 
-[^izraelevitz-pm]: 持久内存实测与崩溃一致性编程研究详见 Joseph Izraelevitz 等人于 2019 年在 FAST 发表的《Basic Performance Measurements of the Intel Optane DC Persistent Memory Module》。
+风险根源在于处理器各级缓存直至末级缓存（last-level cache，简称 LLC，多核共享的最后一级片上大容量 SRAM 缓存）仍是易失的，且硬件后台驱逐脏缓存行的顺序取决于地址集合冲突与替换热度，与程序 `store` 指令顺序无关。设记录含数据 `payload`（初值 100）与标志 `valid`（初值 0）且分属不同缓存行；程序先写 `payload = 999` 再写 `valid = 1`。若 `valid` 先被挤出末级缓存落盘，而 `payload = 999` 滞留易失缓存时突发断电，重启后持久内存中便呈现 `valid = 1` 却配旧值 100 的静默数据损坏。
+
+为此，服务器主板划定了异步 DRAM 刷新（asynchronous DRAM refresh，简称 ADR，靠板载储能电容在断电瞬间将控制器写队列残余数据刷入非易失介质的硬件保护机制）持久化域，覆盖内存控制器写挂起队列（write pending queue，简称 WPQ）；把末级缓存一并纳入电池保护的扩展异步 DRAM 刷新（enhanced ADR，简称 eADR）因电池成本与体积高昂而较少普及。在标准 ADR 平台上，软件须配合显式刷回与栅栏指令保序。相比串行失效的 `clflush` 与异步失效的 `clflushopt`，缓存行写回指令 `clwb`（cache line write back）在异步写回脏行的同时保留片上干净副本以利后续读命中；存储顺序栅栏 `sfence`（store fence）则阻塞后续写操作，直至此前发起的 `clwb` 全部抵达 ADR 域。跨缓存行复杂更新还须结合预写日志（write-ahead logging，简称 WAL，原地修改前先持久化撤销或重做日志的事务机制）[^343-izraelevitz-pm]，下面的函数 `pm_wal_update_record` 给出了预写撤销日志（Undo WAL）实现。
+
+[^343-izraelevitz-pm]: 持久内存实测性能与崩溃一致性编程规范详见 Joseph Izraelevitz 等人于 2019 年在 FAST 发表的《Basic Performance Measurements of the Intel Optane DC Persistent Memory Module》。
 
 ```python
 def pm_wal_update_record(pm, new_payload, new_valid=1, crash_stage=None):
@@ -104,31 +92,37 @@ def pm_wal_update_record(pm, new_payload, new_valid=1, crash_stage=None):
     pm.sfence()
 ```
 
-如 `code/test.py` 验证，前两道 `sfence` 确保旧值备份与 `log_active = 1` 严格先于原地修改持久化；即使在 `mid_in_place_update` 阶段断电且 `valid` 被乱序驱逐，重启后 `pm_recover_record` 见 `log_active == 1` 即把备份幂等抄回原位，干净恢复至更新前的 `(100, 0)` 一致态。
+前两道 `sfence` 确保旧值备份与 `log_active = 1` 严格先于原地修改落盘；即便在 `mid_in_place_update` 中途掉电且 `valid` 被乱序驱逐，重启后恢复函数 `pm_recover_record` 检测到 `log_active == 1` 即可将备份幂等写回原位，干净回滚至更新前的 100 与 0 一致态。工业级持久内存软件库（如 PMDK）在此原子原语之上进一步封装了崩溃安全的持久化内存分配器，旨在防范跨缓存行的“持久内存泄漏”，即新分配的数据块虽已落盘、指向它的根指针却在断电前丢失于易失缓存，致使该物理空间在重启后既无法被应用寻获也无法被分配器回收。通过把分配器自身的空闲链表位图变更与用户业务指针更新合并进同一个预写日志事务，系统得以在断电重启后微秒级恢复完整的堆空间拓扑。
 
-在数据中心尺度，紧耦合服务器的固定核存比造成了严重的“内存搁浅”（stranded memory），算力满载节点上闲置的 DRAM 无法借给邻近缺内存节点，迫使云集群超配 `25%` 至 `50%` 冗余内存；而基于远程直接内存访问（RDMA）的软件解聚需经历缺页异常与网络栈，延迟达数微秒。Compute Express Link（简称 CXL，互连分层详见第 3.5 节）在 PCIe 物理层上定义了 `CXL.mem` 协议，支持处理器以 `64 B` 缓存行 `load/store` 语义直接访问 CXL 交换机后的共享内存池模块[^li-pond]。如前图右栏所示，编排器可将介质无关的内存池容量按需弹性挂载给多台主机以消除内存搁浅。本地 DDR5 读延迟约 `80` 至 `100 ns`，单跳 CXL 交换池化内存约 `200` 至 `300 ns`；操作系统将其暴露为零核 NUMA 节点并实施冷热页分层，让约八成热访存命中本地 DDR5，可在节省逾两成集群内存成本的同时将性能损耗压在 `5%` 以内。
+在数据中心尺度，单机固定核存比造成了严重的“内存搁浅”（stranded memory，单机处理器核耗尽后剩余空闲内存无法跨机借出而被迫闲置的碎片现象），迫使云集群超配 25% 至 50% 冗余 DRAM；而基于远程直接内存访问（remote direct memory access，简称 RDMA，网卡绕过远端内核直接读写内存的网络技术）的软件解聚需触发缺页异常与微秒级网络栈。计算快速链接（Compute Express Link，简称 CXL，构建在高速外设互连总线物理层上的低延迟一致性互连标准，详见第 3.5 节）在高速外设互连总线（peripheral component interconnect express，简称 PCIe）上定义了 CXL.mem 协议，支持处理器以 64 字节缓存行 `load` 与 `store` 语义直访 CXL 交换机后的共享内存池[^343-li-pond]。本地 DDR5 读延迟约 80 至 100 纳秒，单跳 CXL 池化内存约 200 至 300 纳秒；操作系统将其暴露为零核 NUMA 节点并实施冷热页分层，令八成热访存命中本地 DDR5，可在节省逾两成集群内存容量的同时将性能损耗控制在 5% 以内。
 
-[^li-pond]: 云平台基于 CXL 内存池消除内存搁浅与分层控延的系统设计详见 Huaicheng Li 等人于 2023 年在 ASPLOS 发表的《Pond, CXL-Based Memory Pooling Systems for Cloud Platforms》。
+[^343-li-pond]: 云平台基于 CXL 内存池消除搁浅内存与分层控延的系统设计详见 Huaicheng Li 等人于 2023 年在 ASPLOS 发表的《Pond, CXL-Based Memory Pooling Systems for Cloud Platforms》。
 
-## 存内计算原理、DRAM 批量位运算与模拟交叉阵列
+## 数据搬运能耗倒挂与 DRAM 存内位并行运算
 
-即便容量得以池化扩展，只要一切运算皆须把数据搬入处理器执行，片外通道带宽与引脚功耗就仍是瓶颈。在先进工艺下，片上 `32` 位整数加法仅耗能约 `0.1 pJ`，浮点乘加约 `1` 至 `2 pJ`，而经 DDR5 通道搬运 `64 B` 缓存行却消耗 `50` 至 `100 nJ`（每比特 `100` 至 `200 pJ`），路途能耗达运算本身的数百倍。**存内计算**（PUM）直接利用存储阵列的电容电荷重分配或电阻电流叠加物理效应，在子阵列内部对数万比特实施原位并行运算，两类代表机理如下图所示。
+即便容量得以池化扩展，只要运算仍须把数据搬入主机处理器，片外窄通道带宽与每比特百余皮焦的传输能耗就依然制约系统能效。以存储为中心重构算力位置的内存计算（processing in memory，简称 PIM，在存储内部或近旁执行运算以消除片外数据往返的架构范式）[^343-mutlu-pim]按物理层级分为下图所示的两条路线，即利用阵列电容电荷或电阻电流效应原位运算的“存内计算”（processing-using-memory，简称 PUM），以及在存储体旁逻辑层集成数字处理核的“近存计算”（processing-near-memory，简称 PNM）。
 
-![存内计算（PUM）两类核心物理机理对比图。左栏上半部展示 DRAM 同子阵列内经灵敏放大器直接覆写目标行的 RowClone 整行快速并行拷贝，下半部展示三行同时激活（TRA）经位线电荷共享原生实现多数表决门与按位与或非的 Ambit 架构；右栏展示基于阻变或相变交叉开关阵列依靠欧姆定律与基尔霍夫电流定律单步完成模拟矩阵向量乘的原理及外围转换器瓶颈。](fig/pum_dram_crossbar.svg){width=94%}
+[^343-mutlu-pim]: 存内计算（PUM）与近存计算（PNM）的体系化分类与软硬件综述详见 Onur Mutlu、Saugata Ghose、Juan Gómez-Luna 与 Rachata Ausavarungnirun 于 2022 年发表的《A Modern Primer on Processing in Memory》。
 
-第一类商用兼容度极高的机制是 DRAM 子阵列内整行拷贝与清零技术 **RowClone**[^seshadri-rowclone]。操作系统（第 4.1 节）执行进程创建写时复制（copy-on-write）或新分配物理页安全清零时，传统方式需经 `64` 位外部总线逐一读写 `64` 个缓存行，耗时逾 `1000 ns` 并污染片上缓存。而单个 DRAM 子阵列行宽恰为 `4 KiB`（`32768` 位），整行直连专属差分灵敏放大器（第 3.4.1 节）。当源行 $R_{\text{src}}$ 与目标行 $R_{\text{dst}}$ 位于**同一子阵列**时，RowClone 快速并行模式分两步原位克隆，第一步激活 $R_{\text{src}}$，经 `tRAS` 后整行 `32768` 位被灵敏放大器锁存在满幅 $V_{\text{DD}}$ 或 `0 V`；第二步**跳过预充电**，关断源字线后立即拉高同子阵列目标行 $R_{\text{dst}}$ 字线。因放大器双稳态锁存驱动力远强于仅 `25 fF` 的目标单元电容，锁存电平瞬间覆写 $R_{\text{dst}}$ 全部电容！若子阵列预留一行常驻全 `0` 行，整页清零同样只需一次同子阵列拷贝。同子阵列 RowClone 将 `4 KiB` 页拷贝延迟从逾 `1040 ns` 压至约 `90 ns`（提速逾 `11` 倍），能耗降低逾 `74` 倍（跨存储体串行搬运提速约 `2` 倍，故操作系统页分配器宜感知子阵列做同子阵列分配）。
+![片外搬运 64 位操作数的能耗高出片上浮点乘加百倍以上，驱动计算下沉为子阵列内原位运算的存内计算与存储体旁集成数字核的近存计算两条路线。](fig/energy_pnm_pum.svg){width=92%}
 
-[^seshadri-rowclone]: DRAM 子阵列内整行拷贝与清零架构详见 Vivek Seshadri 等人于 2013 年在 MICRO 发表的《RowClone, Fast and Energy-Efficient In-DRAM Bulk Data Copy and Initialization》。
+在不新增算术晶体管的标准 DRAM 子阵列内，存内计算首先发掘出整页快速克隆机制 RowClone[^343-seshadri-rowclone]。操作系统（第 4.1 节）执行写时复制页克隆或新页清零时，传统路径经 64 位外部总线逐行搬运 4 $\text{KiB}$ 耗时逾 1040 纳秒并污染片上缓存。而单个 DRAM 子阵列行宽恰为 4 $\text{KiB}$（32768 位），整行直连专属差分灵敏放大器（sense amplifier，将位线毫伏压差正反馈放大锁存至满幅 $V_{\text{DD}}$ 或 0 伏的双稳态电路）。当源行 $R_{\text{src}}$ 与目标行 $R_{\text{dst}}$ 同处一个子阵列时，RowClone 快速并行模式第一步激活 $R_{\text{src}}$，经行有效时间 $t_{\text{RAS}}$ 后 32768 位被放大器锁存在满幅电平；第二步跳过预充电，关断源字线后立即拉高目标行 $R_{\text{dst}}$ 字线。因放大器锁存驱动力远强于仅 25 飞法（$\text{fF}$）的单元电容，锁存电平瞬间原位覆写 $R_{\text{dst}}$ 全部 32768 位（预留一行常驻全 0 行即可同样完成整页清零）。同子阵列 RowClone 将 4 $\text{KiB}$ 拷贝延迟压至约 90 纳秒，提速逾 11 倍，能耗降低逾 74 倍。若源行与目标行位于同一芯片的不同存储体，控制器亦可启用流水线串行模式，借助芯片内部连接各存储体的共享全局数据总线以字节流方式在存储体之间直传数据，虽不及同子阵列并行覆写迅捷，但仍彻底省去了片外引脚翻转开销，取得约 2 倍拷贝提速与逾 3 倍节能，这也驱动操作系统物理页分配器感知子阵列边界，优先把写时复制的目标页分配在源页所属的同一子阵列内。
 
-若在同一子阵列内**同时开启三条字线**（Triple-Row Activation，简称 TRA），**Ambit** 架构[^seshadri-ambit]可进一步导出通用按位批量逻辑。设三行单元 $A$、$B$、$C$ 电容均为 $C_s$，位线寄生电容 $C_{\text{BL}}$ 预充至 $\frac{1}{2} V_{\text{DD}}$，三格中存有逻辑 `1`（$V_{\text{DD}}$）的个数为 $k \in \{0, 1, 2, 3\}$。三字线同步导通电荷共享后，由电荷守恒 $(3 C_s + C_{\text{BL}}) V_{\text{final}} = k C_s V_{\text{DD}} + C_{\text{BL}} \frac{V_{\text{DD}}}{2}$，位线相对 $\frac{1}{2} V_{\text{DD}}$ 的电压偏移为
+[^343-seshadri-rowclone]: DRAM 同子阵列免预充整行拷贝与清零架构详见 Vivek Seshadri 等人于 2013 年在 MICRO 发表的《RowClone, Fast and Energy-Efficient In-DRAM Bulk Data Copy and Initialization》。
+
+若在同一子阵列内同步开启三条字线实施三行同时激活（triple-row activation，简称 TRA），Ambit 架构[^343-seshadri-ambit]即可利用电容电荷共享导出三万余位并行的完备布尔逻辑，其电路机理如下图所示。
+
+[^343-seshadri-ambit]: 基于三行激活电荷共享与双触点反相行的商用 DRAM 位并行逻辑架构详见 Vivek Seshadri 等人于 2017 年在 MICRO 发表的《Ambit, In-Memory Accelerator for Bulk Bitwise Operations Using Commodity DRAM Technology》。
+
+![DRAM 子阵列通过灵敏放大器免预充覆写完成整页快速克隆，并借三行同时激活位线电荷共享与双触点反相行导出三万余位并行的完备布尔逻辑。](fig/dram_ambit.svg){width=92%}
+
+设同一位线上三行单元 $A$、$B$、$C$ 电容均为 $C_s$，位线寄生电容 $C_{\text{BL}}$ 预充至 $\frac{1}{2} V_{\text{DD}}$，三格中存逻辑 1（$V_{\text{DD}}$）的个数为 $k \in \{0, 1, 2, 3\}$。三字线同步导通共享电荷后，由电荷守恒 $(3 C_s + C_{\text{BL}}) V_{\text{final}} = k C_s V_{\text{DD}} + C_{\text{BL}} \frac{V_{\text{DD}}}{2}$，稳态位线相对 $\frac{1}{2} V_{\text{DD}}$ 的电压偏移为
 
 $$
 \Delta V_{\text{TRA}} = V_{\text{final}} - \frac{V_{\text{DD}}}{2} = \frac{(2k - 3)\,C_s}{3C_s + C_{\text{BL}}} \cdot \frac{V_{\text{DD}}}{2}
 $$
 
-当 $k \ge 2$ 时 $\Delta V_{\text{TRA}} > 0$，灵敏放大器将其放大为 `1`；当 $k \le 1$ 时 $\Delta V_{\text{TRA}} < 0$，放大为 `0`。故一次三行激活在全部 `32768` 根位线上并行算出三输入布尔**多数表决函数** $\text{MAJ}(A, B, C) = A B + B C + C A$。将控制行 $C$ 固定为全 `0` 即得整行按位与 $\text{AND}(A, B) = \text{MAJ}(A, B, 0)$，固定为全 `1` 即得按位或 $\text{OR}(A, B) = \text{MAJ}(A, B, 1)$。因三行回写会覆写参与行，Ambit 在子阵列边缘仅设数行专用计算行组（面积开销不足 `1%`），算前先用 RowClone 拷入操作数；同时在底部增设一行双触点单元（Dual-Contact Cell，简称 DCC）引出灵敏放大器互补位线 $\overline{\text{BL}}$ 实现整行按位取反 `NOT`。结合纵向“位切片”（bit-sliced）布局（如 SIMDRAM），数十次激活即可并行完成 `32768` 对整数加减或谓词过滤，如下列 `code/nvm_pim_sim.py` 代码所示。
-
-[^seshadri-ambit]: 基于三行激活电荷共享与双触点反相单元的 DRAM 按位逻辑架构详见 Vivek Seshadri 等人于 2017 年在 MICRO 发表的《Ambit, In-Memory Accelerator for Bulk Bitwise Operations Using Commodity DRAM Technology》。
+当 $k \ge 2$ 时 $\Delta V_{\text{TRA}} > 0$，灵敏放大器放大输出 1；当 $k \le 1$ 时 $\Delta V_{\text{TRA}} < 0$，放大输出 0。一次三行激活即在 32768 根位线上并行算出三输入布尔多数表决函数 $\text{MAJ}(A, B, C) = A B + B C + C A$。把控制行 $C$ 置全 0 得整行按位与 $\text{AND}(A, B) = \text{MAJ}(A, B, 0)$，置全 1 得按位或 $\text{OR}(A, B) = \text{MAJ}(A, B, 1)$。为避免回写破坏源数据，Ambit 仅在子阵列边缘设数行专用计算行（芯片面积开销不足 1%），算前用 RowClone 拷入操作数；并在底部设一行双触点单元（dual-contact cell，简称 DCC，用双晶体管连接灵敏放大器反相互补位线的特殊行）单步完成整行按位非（NOT）。配合纵向“位切片”（bit-sliced，将同一整数各比特分存同位线连续多行）布局（如 SIMDRAM），数十次激活即可并行完成 32768 对整数加减或谓词过滤，核心压差与多数决方法如下所示。
 
 ```python
     @staticmethod
@@ -145,17 +139,23 @@ $$
         return ((val_a & val_b) | (val_b & val_c) | (val_c & val_a)) & self.mask
 ```
 
-在 `code/test.py` 中（$C_s = 25\ \text{fF}, C_{\text{BL}} = 200\ \text{fF}$），$k$ 取 `0, 1, 2, 3` 时归一化压差为 `-0.2727`、`-0.0909`、`+0.0909`、`+0.2727`，处于灵敏放大器可靠感测范围内，并由 `AND`、`OR`、`NOT` 精确复现了整行按位异或（`XOR`）。
+取典型电容 $C_s = 25\ \text{fF}$、$C_{\text{BL}} = 200\ \text{fF}$，$k$ 取 0、1、2、3 时归一化压差依次为 $-0.2727$、$-0.0909$、$+0.0909$、$+0.2727$，临界态约 9.1% 的半电源摆幅稳居放大器可靠感测范围内，并可由 AND、OR、NOT 精确组合出整行按位异或（XOR）。
 
-第二类面向神经网络推理（第 7.1 节）的原位路线是基于 ReRAM 或 PCM **阻变交叉开关阵列**（resistive crossbar）的模拟矩阵向量乘[^shafiee-isaac]。如前图右栏所示，有符号权重拆为相邻正负差分电导对 $(G_{i,j}^{+} - G_{i,j}^{-})$ 编程入交叉点，外围数模转换器（DAC）将输入向量转为字线电压 $V_i$。依**欧姆定律**支路电流为 $V_i G_{i,j}$，依**基尔霍夫电流定律**（KCL）同列电流自然汇流为
+## 阻变交叉阵列基尔霍夫模拟乘加与精度边界
+
+针对神经网络推理（第 7.1 节）中的稠密矩阵向量乘，存内计算演化出基于 ReRAM 或 PCM 阻变交叉开关阵列（resistive crossbar）的原位模拟乘累加路线[^343-shafiee-isaac]，其电路拓扑与转换开销边界如下图所示。
+
+[^343-shafiee-isaac]: 阻变交叉阵列模拟存内加速器及外围 ADC / DAC 开销拆解详见 Ali Shafiee 等人于 2016 年在 ISCA 发表的《ISAAC, A Convolutional Neural Network Accelerator with In-Situ Analog Arithmetic in Crossbars》。
+
+![阻变交叉阵列依靠欧姆定律与基尔霍夫电流定律单步汇流完成模拟矩阵向量乘，其宏面积功耗与有效计算精度主要受外围模数转换器与器件非理想效应制约。](fig/reram_crossbar.svg){width=92%}
+
+由于物理电导非负，有符号权重被拆为相邻两列的正负差分电导对 $(G_{i,j}^{+} - G_{i,j}^{-})$ 编程固化入交叉点。推理时外围数模转换器（digital-to-analog converter，简称 DAC，将数字码转为模拟电压的电路）将输入向量驱动为字线电压 $V_i$。依欧姆定律交叉点产生支路电流 $V_i G_{i,j}$，依基尔霍夫电流定律（Kirchhoff's current law，简称 KCL，汇流导线上所有注入支路电流之和等于流出总电流的定律）同列电流自然汇流相减为
 
 $$
 I_j = I_j^{+} - I_j^{-} = \sum_{i=1}^{M} V_i \cdot \left(G_{i,j}^{+} - G_{i,j}^{-}\right)
 $$
 
-再由列底模数转换器（ADC）量化输出，单步 $O(1)$ 时间即可原位完成矩阵向量乘，`code/nvm_pim_sim.py` 中的 `analog_crossbar_mvm` 模拟了这一过程。
-
-[^shafiee-isaac]: 阻变交叉阵列模拟存内加速器及 ADC/DAC 开销拆解详见 Ali Shafiee 等人于 2016 年在 ISCA 发表的《ISAAC, A Convolutional Neural Network Accelerator with In-Situ Analog Arithmetic in Crossbars》。
+再由列底模数转换器（analog-to-digital converter，简称 ADC，将连续模拟电流采样量化为离散数字码的电路）量化输出，单步 $O(1)$ 时间原位完成矩阵向量乘，下面的函数 `analog_crossbar_mvm` 刻画了汇流与量化过程。
 
 ```python
 def analog_crossbar_mvm(v_in, g_pos, g_neg, adc_bits=8, i_max=32.0):
@@ -172,23 +172,23 @@ def analog_crossbar_mvm(v_in, g_pos, g_neg, adc_bits=8, i_max=32.0):
     return out
 ```
 
-模拟交叉阵列面临两道工程壁垒。一是混合信号转换器开销，高精度 `8` 位 ADC 与 DAC 常吞噬宏面积与功耗的 `60%` 至 `85%`，迫使多列分时复用 ADC 并采用比特脉冲移位累加（如 `code/test.py` 所示，强砍至 `3` 位 ADC 会使精确值 `(1.0, 7.0)` 劣化为 `[0.0, 5.3333]`）；二是导线寄生电阻压降（`IR drop`）、PCM 电导时间漂移与热噪声将有效精度限制在 `4` 至 `8` 比特，故主要适用于低比特容错推理，难以替代高精度浮点科学计算。
+模拟交叉阵列面临两道工程边界。第一道是混合信号转换器壁垒，在 ISAAC 等架构中 8 位高采样率 ADC 与 DAC 占据计算宏总面积与总功耗的 60% 至 85%，迫使 16 至 128 根位线分时复用单个列底 ADC，并将高开销多电平 DAC 拆解为每次输入 1 比特电压脉冲、在数字域多次移位累加的比特串行机制；若为缩减转换器面积而强行将 ADC 量化位宽降至 3 比特，满量程 16.0 下精确值为 1.0 与 7.0 的两列输出会因量化步长过粗直接劣化为 0.0 与 5.3333，引发深层网络逐层累积误差失控。第二道是纳米金属导线的寄生电阻压降（IR drop）、单元间编程电导随机涨落、PCM 非晶态电导随时间的幂律漂移以及工作温度波动带来的约翰逊热噪声，这些模拟非理想效应共同将单个交叉阵列免重校准的有效精度限制在 4 至 8 比特，使其主要适用于边缘端低功耗语音视觉感知与低比特容错量化推理，难以替代要求严格符合 IEEE 754 浮点舍入可复现性的科学计算与大模型训练。
 
-## 近存计算系统架构、软硬协同支持与收益边界
+## 近存计算通道聚合架构、系统协同与收益边界
 
-为保留标准数字算术精度并突破片外引脚瓶颈，**近存计算**（PNM）在数据跨出封装引脚之前的芯片内部或模块缓冲层紧邻存储体（bank）部署轻量数字核或单指令多数据流（SIMD）单元，就地吃满比片外通道高 `4` 至 `16` 倍的存储体级聚合内部带宽，并将访存能耗降至片外搬运的五分之一以下，其架构支撑与卸载收益边界如下图所示。
+为保留标准数字浮点与整数精度并突破片外窄引脚瓶颈，近存计算（PNM）在数据跨出芯片封装前紧邻存储体（bank）部署轻量数字核或单指令多数据流（single instruction, multiple data，简称 SIMD，单条指令对多路数据通道并行执行相同算术的向量结构）单元，就地获取比外部通道高 4 至 16 倍的存储体级聚合内部带宽，并将每比特访存能耗压至片外搬运的五分之一以下，两类商用形态与卸载边界如下图所示。
 
-![近存计算（PNM）系统架构支撑与访存受限负载卸载收益边界图。左栏对比主机受限于片外窄通道与近存核在三维堆栈或内存条内部直享高聚合存储体带宽的结构差异，并归纳虚拟地址转换、缓存一致性与数据分块对齐三大系统挑战；右栏依据工作集规模与算术强度划分近存黄金加速区、主机张量算力占优区与主机片上缓存驻留占优区。](fig/pnm_arch_apps.svg){width=94%}
+![三维堆叠 HBM 基底晶圆与二维 DIMM 模块近存核在跨出片外窄通道前聚合四至十六倍存储体内部带宽，显著加速超末级缓存的低算术强度访存受限负载。](fig/pnm_hbm_dimm.svg){width=92%}
 
-依集成形态（详见第 3.6.6 节三维集成），商用近存硬件分两条路线。一是**二维模块与颗粒内集成**，例如商用 UPMEM PIM[^gomez-upmem] 在 DDR4 颗粒内每个 `64 MiB` 存储体旁集成一颗 `32` 位多线程近存处理器（DPU，配 `64 KiB` 静态暂存器），单台服务器可汇聚 `2560` 核与逾 `2 TB/s` 内部聚合带宽；三星 AxDIMM 与 CXL 近存卡则在缓冲芯片内集成可编程归约引擎聚合多内存列带宽。二是**三维堆叠内存集成**，继混合内存立方体（HMC）在 TSV 堆栈底部叠封逻辑层后，量产的三星 **HBM-PIM**[^lee-hbmpim] 与 SK 海力士 **GDDR6-AiM** 在每层裸片的存储体对旁植入 `16` 通道 `FP16` 乘累加单元，在完全兼容标准显存接口的同时将有效带宽放大 `2` 至 `4` 倍、访存能耗削减逾五成。
+结合三维封装（第 3.6.6 节），第一类形态是三维堆叠近存架构。高带宽存储器（high bandwidth memory，简称 HBM，垂直叠封多层 DRAM 裸片的高速显存体系）利用硅通孔（through-silicon via，简称 TSV，穿透硅晶圆垂直导通叠层裸片的微纳互连工艺）在存储层下方叠封基底逻辑晶圆。继早期混合内存立方体（hybrid memory cube，简称 HMC）后，三星量产的 HBM-PIM[^343-lee-hbmpim] 与 SK 海力士 GDDR6-AiM 在存储体对旁嵌入 16 通道半精度浮点数（16-bit floating-point，简称 FP16，1 位符号、5 位指数与 10 位尾数的紧凑浮点格式）乘累加单元，在兼容标准显存接口的同时将有效带宽放大 2 至 4 倍、访存能耗削减逾五成。第二类形态是二维双列直插式内存模块（dual in-line memory module，简称 DIMM，服务器标准内存条）近存架构。商用 UPMEM PIM[^343-gomez-upmem] 在 DDR4 颗粒每个 64 $\text{MiB}$ 存储体旁集成一颗 32 位多线程近存处理器（DPU，配 64 $\text{KiB}$ 暂存器），单台服务器可汇聚 2560 核与逾 2 $\text{TB/s}$ 聚合读带宽；三星 AxDIMM 与 CXL 近存卡则在模块缓冲芯片内聚合多内存列带宽就地过滤归约。
 
-[^gomez-upmem]: 商用通用近存硬件 UPMEM PIM 的微架构实测分析详见 Juan Gómez-Luna 等人于 2021 年在 ISPASS 发表的《Benchmarking a New Paradigm, An Experimental Analysis of a Real Processing-in-Memory Architecture》。
+[^343-lee-hbmpim]: 三星商用三维堆叠近存芯片 HBM-PIM 微架构与软件栈详见 Sukhan Lee 等人于 2021 年在 ISCA 发表的《Hardware Architecture and Software Stack for PIM Based on Commercial DRAM Technology》。
 
-[^lee-hbmpim]: 三星商用三维堆叠近存芯片 HBM-PIM 架构与软件栈详见 Sukhan Lee 等人于 2021 年在 ISCA 发表的《Hardware Architecture and Software Stack for PIM Based on Commercial DRAM Technology》。
+[^343-gomez-upmem]: 商用通用颗粒内近存架构 UPMEM PIM 的微架构实测研究详见 Juan Gómez-Luna 等人于 2021 年在 ISPASS 发表的《Benchmarking a New Paradigm, An Experimental Analysis of a Real Processing-in-Memory Architecture》。
 
-由于近存核位于主机缓存层次之外，软硬件必须协同解决三项核心架构难题。第一是**跨地址空间虚拟地址转换**，指针链表与图结构存储虚拟地址（第 3.3 节与第 4.1 节），逐跳回主机查页表开销过大；规则张量常采用大页连续物理段与基址偏移映射，不规则指针追踪则需在三维逻辑层配备轻量近存侧 TLB 与硬件页表遍历器并共享主机 IOMMU 页表。第二是**主机与近存侧缓存一致性**，细粒度跨总线嗅探会重新塞满外部通道；商用系统多划定不可缓存区或在启动核函数前批量刷回失效主机脏行，CXL 近存依托 `CXL.cache` 协议按需同步，前沿乐观延迟一致性（如 LazyPIM）则用布隆过滤器记录近存读写签名并在核函数提交时一次性批量验冲突，消除了逾九成一致性流量。第三是**消除跨存储体地址交错打散**，第 3.4.1 节的 `64 B` 缓存行跨体交错会把同一数组切碎洒向多个存储体，迫使单存储体近存核借道主机拼凑数据；运行时库或硬件重映射引擎必须改按近存核私有存储体粒度整块对齐存放数据切片，仅在末尾汇总少量局部归约值。
+因近存核位于主机 CPU 与图形处理器（graphics processing unit，简称 GPU）片上缓存之外，软硬件须协同解决三项系统难题。其一是跨空间虚拟地址转换，规则张量多用大页连续物理段基址偏移直映，不规则链表与图指针追踪则需在逻辑层配备轻量近存 TLB 并与主机输入输出内存管理单元（input-output memory management unit，简称 IOMMU，为外设加速器提供虚实地址转换与权限隔离的硬件单元）共享页表。其二是缓存一致性，细粒度跨总线嗅探会重新占满外部通道，商用系统多划定不可缓存区或在启动前批量刷回主机脏行，CXL 近存可借 CXL.cache 按需同步，乐观延迟一致性（如 LazyPIM）则用布隆过滤器记录近存读写签名并在核函数提交时一次性验冲突，消除逾九成一致性流量。其三是消除跨存储体细粒度交错打散，标准控制器的 64 字节跨体交错会把连续数组切碎分散到十余个存储体，运行时或重映射硬件必须改按每个近存核私有存储体粒度整块对齐存放数据切片，仅在末尾回传少量归约值。
 
-受内存芯片散热与面积制约，近存核主频仅数百兆赫且缺乏大缓存与重型张量单元。结合第 5.2.3 节屋顶线（Roofline）模型视角，`code/nvm_pim_sim.py` 中的 `evaluate_pnm_offload` 核算了卸载加速比与能效比。
+受芯片面积与散热功率制约，近存核主频仅数百兆赫且缺乏大缓存与重型张量单元。结合第 5.2.3 节屋顶线（Roofline）模型，函数 `evaluate_pnm_offload` 定量核算了近存卸载加速比与能效比。
 
 ```python
 def evaluate_pnm_offload(
@@ -206,23 +206,21 @@ def evaluate_pnm_offload(
     return round(t_host / t_pnm, 2), round(e_host / e_pnm, 2)
 ```
 
-如 `code/test.py` 验证，两类负载明确**不宜卸载**，一是大批量稠密矩阵乘（`ops_per_byte = 64.0` 时加速比仅 `0.13x`），受限于近存孱弱峰值算力；二是驻留主机末级缓存的热数据（`16 MiB`、`95%` 命中率时仅 `0.20x`），主机片上 SRAM 更快。反之，当工作集击穿末级缓存（`1 GiB`、`2%` 命中率）、算术强度极低（`ops_per_byte = 1.0`）且归约轻量时，近存计算收获 `3.84` 倍提速与 `4.64` 倍能效增益，典型优势场景涵盖四大领域。一是大语言模型自回归解码（第 8.2 节），小批逐词元生成需流式读取海量权重与键值缓存做矩阵向量乘（GEMV，算术强度仅 `1` 至 `2 FLOP/Byte`），HBM-PIM 可提速两至三倍；二是大规模稀疏图遍历，就近细粒度访存规避缓存失配；三是内存数据库（OLAP）列扫描谓词过滤，仅回传紧凑命中位图或聚合标量；四是推荐系统稀疏嵌入表查表求和，以及高通量基因组短读长比对中的位向量种子预过滤（详见第 9.2.4 节）。
+定量核算清晰界定了两类不宜卸载的负载，一类是高算术强度通用矩阵乘（general matrix multiplication，简称 GEMM），`ops_per_byte` 取 64.0 时受近存峰值算力所限加速比仅 0.13 倍；另一类是常驻主机末级缓存的 16 $\text{MiB}$ 热数据（95% 命中率时仅 0.20 倍）。反之，当 1 吉字节（$\text{GiB}$）流式工作集超出末级缓存（2% 命中率）、算术强度低至 `ops_per_byte` 为 1.0 且归约紧凑时，近存计算收获 3.84 倍提速与 4.64 倍能效增益。这一高收益区覆盖四类核心场景，包括大语言模型自回归解码（第 8.2 节）逐词元流式读取数十吉字节权重与键值缓存的通用矩阵向量乘（general matrix-vector multiplication，简称 GEMV，算术强度仅每字节 1 至 2 次浮点运算，采用 HBM-PIM 就地投影乘加可提速两至三倍）、大规模稀疏图遍历中的细粒度随机邻居累加（规避了主机搬运整条 64 字节缓存行却只消费其中数个字节的通道浪费）、联机分析处理（online analytical processing，简称 OLAP）列式内存数据库的全表谓词扫描位图过滤，以及推荐系统百吉字节稀疏嵌入表多热向量查表求和与高通量基因组短读长比对中的位向量种子预过滤（第 9.2.4 节，在存储内部提前筛除逾九成无效候选片段）。
 
-## 本节核心问题参考解答
-
-关于新型非易失存储器物理机理、读写不对称及混合内存权衡。PCM 靠焦耳热脉冲切换低阻晶态与骤冷高阻非晶态，MRAM 靠磁隧道结平行与反平行磁化改变隧穿电阻，ReRAM 靠氧化物导电细丝导通与熔断切换阻态。高密度字节编址 NVM 读延迟接近 DRAM，但写慢、写功耗高且写耐久有限（$10^7$ 至 $10^9$ 次），需借读后差分比较、按需取反的 Flip-N-Write 编码及磨损均衡抑制翻转。混合内存中，DRAM 硬件透明缓存模式对软件零改动且吸收写磨损，但损失 DRAM 可见容量并在未命中时叠加查标签与读 NVM 双重延迟；平面编址加操作系统冷热页分层保留两层总容量且无标签延迟，代价是整页迁移、页表重映射与 TLB 击落开销。
-
-关于持久内存易失缓存崩溃一致性陷阱、保序原语与 CXL 内存池化。处理器多级 SRAM 缓存是易失的，且后台脏行驱逐顺序与程序写入顺序无关，断电易造成新标志指向未刷回旧数据的静默损坏。软件须用 `clwb` 将脏行异步写回电容兜底的控制器 ADR 掉电保护域并保留缓存干净副本，在依赖点插入 `sfence` 顺序栅栏，配合预写日志实现多字段原子更新。CXL 依托 `CXL.mem` 令主机以 `64 B` 缓存行语义跨交换机共享内存池，消除单机核存绑定造成的搁浅内存，并借零核 NUMA 冷热页分层掩蔽 `200` 至 `300 ns` 远端延迟。
-
-关于 DRAM 存内批量运算机理与模拟阻变交叉阵列瓶颈。RowClone 在同子阵列内先激活源行锁存进差分灵敏放大器，再跳过预充电直接开启目标行字线，凭放大器强驱动原位覆写 `32768` 位，将 `4 KiB` 页拷贝或清零提速逾 `11` 倍、节能逾 `70` 倍。Ambit 同步开启三条字线（TRA），凭电荷共享在至少两格为 `1` 时产正压差、至多一格为 `1` 时产负压差，单步算出整行多数表决门 $\text{MAJ}(A,B,C)$，控制行置 `0` 或 `1` 得按位与或，并借双触点单元引出互补位线取反。模拟交叉阵列凭欧姆定律与基尔霍夫电流定律单步汇流完成矩阵向量乘，但高分辨率 ADC 与 DAC 占据宏六至八成面积功耗，且导线压降与电导漂移将有效精度限制在 `4` 至 `8` 比特。
-
-关于近存计算系统架构支持与负载卸载收益边界。近存计算在三维堆栈逻辑层或内存条芯片内紧邻存储体集成轻量数字核，吃满 `4` 至 `16` 倍内部存储体聚合带宽。系统需依托大页段映射或近存轻量 TLB 共享 IOMMU 页表完成虚拟地址转换，通过批量刷回、CXL 一致性或读写签名乐观延迟校验维护缓存一致性，并打破跨体 `64 B` 交错改按近存核私有存储体分块对齐数据。高算术强度稠密矩阵乘与驻留主机缓存的小工作集卸载反而变慢；仅当工作集击穿主机末级缓存、算术强度深处访存受限区且跨体归约轻量时（如大模型解码 GEMV、图遍历、数据库列过滤、推荐嵌入查表与基因组序列预过滤）才能获得显著提速与节能。
+从相变与自旋阻态调控、持久内存栅栏保序与 CXL 跨机池化，到 DRAM 三行电荷多数决、阻变交叉阵列模拟汇流以及三维堆叠近存加速，现代存储子系统已从被动存取字节的静态仓库演进为融合分层解耦与原位计算的主动算力底座。支撑 CXL 内存池百纳秒级一致性编址的高速串行互连协议，以及赋予 HBM-PIM 太字节每秒级内部带宽的微米级三维芯片叠封工艺，将在后续第 3.5 节互连与总线及第 3.6 节芯片封装与三维集成中继续深入展开。
 
 ## 参考来源
 
-- Onur Mutlu, Saugata Ghose, Juan Gómez-Luna, Rachata Ausavarungnirun，《A Modern Primer on Processing in Memory》，发表于《Foundations and Trends in Electronic Design Automation》，2022 年（系统梳理内存墙根源、存内计算 PUM 与近存计算 PNM 硬件机制及系统挑战的权威综述）。
-- Onur Mutlu，苏黎世联邦理工学院公开课程《ETH Zürich Computer Architecture》新型非易失内存与内存计算系列讲次（PCM 主存、持久内存、RowClone、Ambit 与近存架构核心教学材料）。
-- Benjamin C. Lee, Engin Ipek, Onur Mutlu, Doug Burger，《Architecting Phase Change Memory as a Scalable DRAM Alternative》，发表于《ISCA》，2009 年；Sangyeun Cho, Hyunjin Lee，《Flip-N-Write, A Simple Deterministic Technique to Improve PRAM Write Performance, Energy and Endurance》，发表于《MICRO》，2009 年。
-- Joseph Izraelevitz 等，《Basic Performance Measurements of the Intel Optane DC Persistent Memory Module》，发表于《FAST》，2019 年；Huaicheng Li 等，《Pond, CXL-Based Memory Pooling Systems for Cloud Platforms》，发表于《ASPLOS》，2023 年。
-- Vivek Seshadri 等，《RowClone, Fast and Energy-Efficient In-DRAM Bulk Data Copy and Initialization》，发表于《MICRO》，2013 年；Vivek Seshadri 等，《Ambit, In-Memory Accelerator for Bulk Bitwise Operations Using Commodity DRAM Technology》，发表于《MICRO》，2017 年；Ali Shafiee 等，《ISAAC, A Convolutional Neural Network Accelerator with In-Situ Analog Arithmetic in Crossbars》，发表于《ISCA》，2016 年。
-- Juan Gómez-Luna 等，《Benchmarking a New Paradigm, An Experimental Analysis of a Real Processing-in-Memory Architecture》，发表于《ISPASS》，2021 年；Sukhan Lee 等，《Hardware Architecture and Software Stack for PIM Based on Commercial DRAM Technology》，发表于《ISCA》，2021 年。
+| 来源文献或公开课程 | 发表载体与年份 | 对应本节核心技术内容 |
+|---|---|---|
+| Onur Mutlu, Saugata Ghose, Juan Gómez-Luna, Rachata Ausavarungnirun, *A Modern Primer on Processing in Memory* | *Foundations and Trends in Electronic Design Automation*, 2022 | 内存墙搬运能耗账本、存内计算（PUM）与近存计算（PNM）分类框架及系统协同挑战 |
+| Onur Mutlu, *ETH Zürich Computer Architecture*（苏黎世联邦理工学院计算机体系结构公开课） | ETH Zürich 课程讲义与公开视频 | 相变非易失主存架构、持久内存一致性、RowClone、Ambit 与近存卸载屋顶线分析 |
+| William A. Wulf, Sally A. McKee, *Hitting the Memory Wall, Implications of the Obvious* | *ACM SIGARCH Computer Architecture News*, 1995 | 处理器与主存速度剪刀差及“内存墙”经典理论起源 |
+| Benjamin C. Lee, Engin Ipek, Onur Mutlu, Doug Burger, *Architecting Phase Change Memory as a Scalable DRAM Alternative* | *ISCA*, 2009 | 相变存储器（PCM）晶态阻变物理特性、读写不对称与主存架构设计 |
+| Sangyeun Cho, Hyunjin Lee, *Flip-N-Write, A Simple Deterministic Technique to Improve PRAM Write Performance, Energy and Endurance* | *MICRO*, 2009 | 读后差分比较与按需取反的 Flip-N-Write 写电流及磨损抑制编码 |
+| Joseph Izraelevitz et al., *Basic Performance Measurements of the Intel Optane DC Persistent Memory Module* | *FAST*, 2019 | 字节寻址持久内存实测特征、ADR 掉电保护域及 `clwb` 配 `sfence` 崩溃一致性协议 |
+| Huaicheng Li et al., *Pond, CXL-Based Memory Pooling Systems for Cloud Platforms* | *ASPLOS*, 2023 | 基于 CXL.mem 的云数据中心跨节点内存池化、消除搁浅内存与零核 NUMA 分层 |
+| Vivek Seshadri et al., *RowClone* (*MICRO* 2013) 与 *Ambit* (*MICRO* 2017) | *MICRO*, 2013 / 2017 | DRAM 同子阵列免预充整页拷贝、三行同时激活（TRA）电荷共享多数决与双触点取反 |
+| Ali Shafiee et al., *ISAAC, A Convolutional Neural Network Accelerator with In-Situ Analog Arithmetic in Crossbars* | *ISCA*, 2016 | ReRAM 阻变交叉阵列欧姆与基尔霍夫模拟矩阵向量乘及外围 ADC / DAC 面积功耗边界 |
+| Juan Gómez-Luna et al., *Benchmarking a New Paradigm* (*ISPASS* 2021) 与 Sukhan Lee et al., *HBM-PIM* (*ISCA* 2021) | *ISPASS* 2021 / *ISCA* 2021 | 二维 DIMM 颗粒内近存 DPU（UPMEM）与三维堆叠 HBM-PIM 量产架构及卸载收益边界 |

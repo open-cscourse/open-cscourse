@@ -1,34 +1,29 @@
 # 输入输出基础与外设
 
-## 本节逻辑脉络与核心问题
+## 异构外设速率鸿沟与三类编程寄存器
+<!-- 大纲 设备寄存器与内存映射强序通路 -->
 
-<!-- 大纲 设备编址与寄存器语义 -->
+![](fig/controller_regs.svg){width=64%}
 
-![](fig/roadmap.svg){width=74%}
+同步处理器经设备控制器跨越九个数量级速率协同异构外设。控制器向软件公开控制寄存器、写一清零状态寄存器与带副作用的数据寄存器。
 
-纳秒级同步处理器需跨越九个数量级速率协同异构外设。本节依次探讨设备编址契约、轮询中断与 PLIC、嵌入式外设及音视频交互缓冲。
+## 端口映射与内存映射三重软硬件强序保障
 
-## 设备控制器三类寄存器与设备内存铁律
+![](fig/pmio_mmio_order.svg){width=64%}
 
-![](fig/mmio_device_regs.svg){width=71%}
+现代架构以统一物理地址译码的内存映射取代 64 KiB 独立端口。常规访存指令操作设备须协同 `volatile`、硬件 `fence` 栅栏与不可缓存页属性。
 
-控制器以控制、状态与带副作用的数据寄存器衔接物理介质；MMIO 须叠加不可缓存强序页属性、`volatile` 限定符与硬件内存栅栏。
+## 忙等轮询、高频中断活锁与自适应混合收包
+<!-- 大纲 轮询中断反转与平台级中断仲裁 -->
 
-## 轮询中断开销反转与平台级中断控制器
+![](fig/pio_irq_livelock.svg){width=64%}
 
-<!-- 大纲 轮询、中断与 PLIC -->
+低频外设借中断省去空转，百万赫兹高速设备逐包中断则会耗尽周期触发活锁。Linux 网络 NAPI 以低速中断唤醒结合高速定额轮询兼顾能效与吞吐。
 
-![](fig/plic_interrupt_flow.svg){width=70%}
+## 轮询与中断周期账本及活锁临界速率核算
 
-低频设备借中断节省空转，百万事件每秒高速设备借主动轮询规避中断活锁；PLIC 经网关、使能与阈值仲裁并以 MSI 消解引脚瓶颈。
-
-## 轮询与中断算力开销及活锁临界核算
-
+::: {.并排 left=55%}
 ```python
-def eval_io_overhead(event_rate_hz, cpu_freq_hz=2_000_000_000, poll_cycles=30, isr_cycles=1200, fifo_watermark=1):
-    """核算中断模式 CPU 占比、轮询有效处理占比与触发中断活锁的临界事件速率。"""
-    if cpu_freq_hz <= 0 or fifo_watermark < 1 or isr_cycles <= 0 or poll_cycles <= 0:
-        raise ValueError("invalid timing or watermark parameters")
     irq_rate = event_rate_hz / fifo_watermark
     irq_cpu_share = (irq_rate * isr_cycles) / cpu_freq_hz
     poll_active_share = (event_rate_hz * poll_cycles) / cpu_freq_hz
@@ -36,14 +31,25 @@ def eval_io_overhead(event_rate_hz, cpu_freq_hz=2_000_000_000, poll_cycles=30, i
     return round(irq_cpu_share, 6), round(poll_active_share, 6), round(livelock_rate_hz, 1)
 ```
 
-`100 Hz` 键盘中断仅占 `0.006%` 算力，`14` 字节串口 FIFO 削减 `14` 倍中断；`2.5 MHz` 高速事件触发中断活锁，切轮询仅耗 `3.75%` 有效周期。
+| 典型外设负载 | 中断占用 | 轮询有效占比 |
+|---|---|---|
+| 100 Hz 键盘 | 0.006% | 0.00015% |
+| 串口 14 字节水位 | 0.0494% | 0.0173% |
+| 2.5 MHz 高速设备 | 150%（活锁） | 3.75% |
+:::
 
-## RISC-V PLIC 优先级阈值仲裁与原子认领
+2 GHz 核心在每次中断 1200 周期下于 1.67 MHz 处越过活锁红线。14 字节队列水位将串口中断降 14 倍，高速负载切轮询仅占 3.75% 周期。
 
-::: {.并排 left=48%}
+## 平台级中断控制器仲裁闭环与门铃中断演进
+
+![](fig/plic_arbitration.svg){width=64%}
+
+平台级中断控制器经网关锁存待决位图，结合使能矩阵与阈值过滤派发中断。消息信号中断以门铃内存写免除物理线并天然保障主存数据可见。
+
+## 平台级中断控制器优先级决胜与原子认领
+
+::: {.并排 left=55%}
 ```python
-    def best_pending(self, ctx):
-        """按优先级严格大于阈值且同级源号最小优先的规则选出目标上下文的最高待决中断源。"""
         best_src, best_prio = 0, self.threshold[ctx]
         for src in sorted(self.pending & self.enable[ctx]):
             prio = self.priority[src]
@@ -53,39 +59,27 @@ def eval_io_overhead(event_rate_hz, cpu_freq_hz=2_000_000_000, poll_cycles=30, i
 ```
 
 ```python
-    def claim(self, ctx):
-        """原子认领最高优先级待决中断，清除待决位并关闭对应网关直至收到完成通知。"""
         src = self.best_pending(ctx)
         if src != 0:
             self.pending.remove(src)
             self.claimed.add(src)
         return src
-
-    def complete(self, ctx, src):
-        """处理器写回完成寄存器，重新打开对应中断源网关以放行后续新请求。"""
-        if src in self.enable[ctx]:
-            self.claimed.discard(src)
 ```
 :::
 
-同级并列由最小源号胜出且须严格大于 `Threshold`，原子 `claim` 关网关防重入，`complete` 重开网关。
+同级并列由更小源号胜出，且最高优先级须严格大于上下文 `Threshold`。核心原子读 `Claim` 关网关防重入，服务完毕写 `Complete` 重开网关。
 
-## 嵌入式通用外设微结构与定时脉宽调制
+## 通用引脚驱动消抖与异步串口过采样判决
+<!-- 大纲 嵌入式外设与音视频实时双缓冲 -->
 
-<!-- 大纲 嵌入式通用外设机理 -->
+![](fig/gpio_uart_oversample.svg){width=64%}
 
-![](fig/embedded_peripherals.svg){width=70%}
+通用引脚以推挽开漏驱动输出，借上下拉与施密特迟滞采样滤除簧片弹跳。异步串口靠 16 倍过采样在下降沿后数 8 拍锁定码元中心稳健判决。
 
-GPIO 借上下拉与施密特消抖稳定电平，UART 靠 `16` 倍过采样对齐无时钟异步帧，定时器以 `CCR / ARR` 输出可调占空比 PWM 方波。
+## 异步串行帧低位先行编码与检错状态机
 
-## UART 异步串行帧编码与检错状态机
-
-::: {.并排 left=49%}
+::: {.并排 left=55%}
 ```python
-def encode_uart_frame(byte_val, parity="even", stop_bits=1):
-    """将 8 位字节编码为起始位 0、低位先行数据位、可选奇偶校验位与停止位 1 的异步串行比特序列。"""
-    if not (0 <= byte_val <= 255) or stop_bits not in (1, 2):
-        raise ValueError("invalid byte_val or stop_bits")
     data_bits = [(byte_val >> i) & 1 for i in range(8)]
     ones = sum(data_bits)
     frame = [0] + data_bits
@@ -93,17 +87,9 @@ def encode_uart_frame(byte_val, parity="even", stop_bits=1):
         frame.append(ones % 2)
     elif parity == "odd":
         frame.append((ones + 1) % 2)
-    elif parity != "none":
-        raise ValueError(f"unknown parity mode {parity}")
-    return frame + [1] * stop_bits
 ```
 
 ```python
-def decode_uart_frame(bits, parity="even", stop_bits=1):
-    """校验并解码单帧 UART 比特序列，检出帧格式错误与奇偶校验错误。"""
-    expected_len = 1 + 8 + (0 if parity == "none" else 1) + stop_bits
-    if len(bits) != expected_len or bits[0] != 0 or any(b != 1 for b in bits[-stop_bits:]):
-        return "FRAMING_ERROR", None
     data_bits = bits[1:9]
     ones = sum(data_bits)
     if parity == "even" and bits[9] != (ones % 2):
@@ -111,53 +97,41 @@ def decode_uart_frame(bits, parity="even", stop_bits=1):
     if parity == "odd" and bits[9] != ((ones + 1) % 2):
         return "PARITY_ERROR", None
     val = sum(bit << i for i, bit in enumerate(data_bits))
-    return "OK", val
 ```
 :::
 
-起始位下降沿触发采样定位，低位先行拼装字节并校验奇偶位与停止位高电平。
+异步帧以起始位 0 打破空闲高电平，低位先行移出载荷并校验奇偶与停止位 1。工业串口配合队列水位线与 4 字符超时中断兼顾吞吐与低延迟。
 
-## 键盘扫描、帧缓冲垂直同步与音频双缓冲
+## 硬件定时器预分频、脉宽调制与独立看门狗
 
-<!-- 大纲 键盘、显示与数字音频 -->
+![](fig/timer_pwm_wdt.svg){width=64%}
 
-![](fig/hci_fb_audio.svg){width=70%}
+总线时钟经 `PSC` 分频驱动 `CNT` 至 `ARR` 归零，提供操作系统调度周期节拍。比较寄存器按 `CCR / ARR` 输出脉宽调制方波，看门狗超时直拉硬复位。
 
-键盘行列矩阵上报通断扫描码；帧缓冲双缓冲借垂直消隐页翻转消除撕裂；PCM 环形乒乓缓冲凭半满中断守住毫秒级防断音时限。
+## 光栅帧缓冲垂直同步与数字音频乒乓双缓冲
 
-## 帧缓冲扫描带宽核算与垂直同步页翻转
+![](fig/fb_vsync_pcm.svg){width=64%}
 
-::: {.并排 left=46%}
+单缓冲扫描中途覆写造成画面撕裂，离屏绘制配合垂直消隐页翻转即可零拷贝消除。等时音频数模转换依托环形乒乓双缓冲半满中断接力防断音。
+
+## 显示扫描带宽、无撕裂翻转与音频防断音预算
+
+::: {.并排 left=55%}
 ```python
-def calc_framebuffer_bandwidth(width, height, bpp=32, refresh_hz=60, stride_align=64):
-    """核算按缓存行对齐的行步长字节数、单帧容量与每秒持续有效扫描内存带宽（MB/s）。"""
     bytes_per_pixel = bpp // 8
     raw_row = width * bytes_per_pixel
     stride_bytes = ((raw_row + stride_align - 1) // stride_align) * stride_align
     frame_bytes = stride_bytes * height
     bw_mb_s = (frame_bytes * refresh_hz) / 1_000_000
-    return stride_bytes, frame_bytes, round(bw_mb_s, 2)
 ```
 
 ```python
-def simulate_scanout_frame(num_lines, swap_scanline, double_buffered=False):
-    """模拟单帧光栅逐行扫描期间新画面在中途就绪时的送显结果，对比单缓冲撕裂与双缓冲垂直同步。"""
-    front, back = "Frame_A", "Frame_A"
-    visible_lines = []
-    pending_flip = False
-    for line in range(num_lines):
-        if line == swap_scanline:
-            if double_buffered:
-                back = "Frame_B"
-                pending_flip = True
-            else:
-                front = "Frame_B"
-        visible_lines.append(front)
-    if double_buffered and pending_flip:
-        front, back = back, front
-    tearing = len(set(visible_lines)) > 1
-    return tearing, visible_lines, front
+    frame_bytes = (bit_depth // 8) * channels
+    byte_rate = sample_rate_hz * frame_bytes
+    half_bytes = half_buffer_frames * frame_bytes
+    deadline_ms = (half_buffer_frames / sample_rate_hz) * 1000.0
+    return byte_rate, half_bytes, round(deadline_ms, 3)
 ```
 :::
 
-全高清 `60 Hz` 需 `497.66 MB/s` 持续读带宽，离屏后台渲染配合帧末指针翻转彻底根除单缓冲同屏画面撕裂。
+全高清 60 Hz 需 497.66 MB/s 读带宽，48 kHz 音频在 256 帧半缓冲下仅留 5.333 ms 时限。将核心从逐字搬运中解放出来正是下一节直接内存访问的使命。

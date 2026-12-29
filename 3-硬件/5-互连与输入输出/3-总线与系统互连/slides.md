@@ -1,21 +1,15 @@
 # 总线与系统互连
 
-## 本节逻辑脉络与核心问题
+## 并行总线偏斜困局转向高速串行链路
+<!-- 大纲 总线偏斜与片上流水 -->
 
-<!-- 大纲 总线仲裁与分离事务 -->
+![](fig/parallel_skew_serdes.svg){width=64%}
 
-![](fig/roadmap.svg){width=73%}
+宽并行共享总线受多负载寄生电容与多线走线偏斜制约，全局同步采样频率被困在百兆赫兹区间。现代芯片间互连改用低压差分串行点对点通道，借逐通道嵌入式时钟恢复将单路速率推升至 32 至 64 GT/s。
 
-多主核心与高速外设受制于导线偏斜、存储延迟与端口争用。本节依次探讨总线仲裁与分离事务、AXI4 握手、交叉开关与片上 QoS 及 PCIe 互连。
+## 多主赤字轮询与分离事务总线流水
 
-## 共享总线多主仲裁与分离事务流水
-
-![](fig/bus_arb_split.svg){width=69%}
-
-赤字轮询按拍数配额兼顾无饥饿与带宽权重；分离事务将地址请求与数据响应解耦，隐藏数十拍主存寻址延迟实现连续流水压入。
-
-## 原子锁总线与分离事务总线吞吐核算
-
+::: {.并排 left=55%}
 ```python
 def compare_atomic_vs_split_bus(num_txns, addr_cycles=1, mem_latency=20, data_beats=4):
     """对比原子锁总线与地址数据解耦分离事务总线的总耗时周期、数据总线利用率及吞吐加速比。"""
@@ -33,18 +27,12 @@ def compare_atomic_vs_split_bus(num_txns, addr_cycles=1, mem_latency=20, data_be
     }
 ```
 
-主存延迟 `20` 拍下原子锁总线利用率仅 `16.0%`，分离事务 `8` 笔提速 `3.77` 倍，`64` 笔深流水利用率达 `92.42%`。
+赤字轮询按每轮配额跨轮累加余额，兼顾防饥饿公平性与变长突发的带宽权重分配。分离事务总线将地址请求与数据响应解耦，在 20 拍访存延迟下使 8 笔读事务提速 3.77 倍，64 笔深流水数据利用率达 92.42%。
+:::
 
-## 双向握手防死锁铁律与 AXI4 五通道
+## 双槽防滑寄存器切片切断双向组合长线
 
-<!-- 大纲 双向握手与 AXI4 架构 -->
-
-![](fig/axi_handshake_channels.svg){width=69%}
-
-`VALID` 严禁组合依赖 `READY` 且拉高后须保持稳定至成拍；双槽切片切断双向长线，AXI4 以五通道与 `AxID` 实现全双工乱序并发。
-
-## 双槽寄存器切片切断双向组合长线
-
+::: {.并排 left=55%}
 ```python
     def step(self, s_valid, s_data, m_ready):
         """在时钟上升沿采样两端握手信号，推进主寄存器与防滑暂存槽状态并返回本拍输出。"""
@@ -61,10 +49,19 @@ def compare_atomic_vs_split_bus(num_txns, addr_cycles=1, mem_latency=20, data_be
         return s_ready, m_valid, m_data
 ```
 
-畅通时数据经 `pipe_reg` 每拍零气泡直通；下游骤拉低 `m_ready` 当拍将在途拍滑入 `skid_reg` 并拉低次拍 `s_ready` 无损反压。
+源端 `VALID` 严禁在组合逻辑上依赖宿端 `READY`，且拉高后必须携有效载荷稳定保持至同高成拍。双槽切片由 `pipe_reg` 直驱下游 `m_valid`、由防滑槽空闲位直驱上游 `s_ready`，实现零气泡直通与无损反压。
+:::
 
-## AXI4 事务标识保序与异标识乱序完成
+## 片上 AXI4 五通道分离与乱序突发传输
+<!-- 大纲 片上 AXI 与多体交叉网 -->
 
+![](fig/axi_channels_ooo.svg){width=64%}
+
+AXI4 将片上接口拆分为 `AR`、`R`、`AW`、`W` 与 `B` 五条独立全双工握手通道，支持单次发地址的多拍突发传输。各通道凭事务标识 `AxID` 实施同号严格保序、异号自由超车回传，消除慢速主存行冲突引发的队头阻塞。
+
+## AXI4 异标识快命中超车与分层服务质量
+
+::: {.并排 left=55%}
 ```python
 def simulate_axi_ooo_reads(requests, data_beats=2):
     """模拟 AXI4 读通道同 ARID 严格保序、异 ARID 乱序交织完成以消除慢速访问队头阻塞的时序。"""
@@ -80,18 +77,12 @@ def simulate_axi_ooo_reads(requests, data_beats=2):
     return completions
 ```
 
-相同 `ARID` 请求严格按序完成以保障单流内存序，不同 `ARID` 快命中请求可超车越过慢速 DRAM 行冲突消除队头阻塞。
-
-## 交叉开关、多体存储与分层总线服务质量
-
-<!-- 大纲 交叉开关与片上服务质量 -->
-
-![](fig/crossbar_soc_qos.svg){width=69%}
-
-交叉开关实现异体无阻塞并发但具平方级面积代价；分层矩阵经降频桥隔离 APB 慢外设，借令牌桶与 `AxQOS` 守护硬实时截止期。
+异 `ARID` 的快命中请求可越过在途慢缺失先行占用 `R` 通道回传，同 `ARID` 请求则严格保序以维护单线程内存因果序。现代 SoC 进一步借降频桥隔离低功耗 APB 慢外设，并用入口令牌桶配合 `AxQOS` 优先级守护实时截止期。
+:::
 
 ## 多体交叉存储体冲突与异或地址哈希
 
+::: {.并排 left=55%}
 ```python
 def eval_crossbar_bank_conflict(addr_batches, num_banks=8, line_shift=6, xor_hash=False):
     """核算交叉开关访问多体交叉存储的每拍并发授予数与体冲突率，对比取模交错与异或哈希映射。"""
@@ -109,30 +100,36 @@ def eval_crossbar_bank_conflict(addr_batches, num_banks=8, line_shift=6, xor_has
     return round(avg_concurrency, 3), round(conflict_rate, 4)
 ```
 
-`512 B` 跨步列访问在 `8` 体低位取模下产生 `75%` 体冲突，引入高低位异或地址哈希即可打散映射恢复 `4` 路满并发。
+全连接交叉开关支持异体无阻塞并发，但 512 B 跨步列访问在 8 体低位取模下会引发 75% 的严重同体碰撞。将低位行号与高位行索引按位异或生成体号，即可在不破坏顺序访问零冲突的前提下恢复 4 路满并发吞吐。
+:::
 
-## PCIe 三层包协议栈与现代芯片间互连
+## PCIe 点对点树形拓扑与三层包协议栈
+<!-- 大纲 PCIe、CXL 与多卡互连 -->
 
-<!-- 大纲 PCIe 与芯片间高速互连 -->
+![](fig/pcie_tree_stack.svg){width=64%}
 
-![](fig/pcie_chip_interconnect.svg){width=69%}
+PCIe 由处理器根复合体经交换开关扇出连接各端点，每段链路均为独占阻抗匹配的全双工串行管道。协议栈自顶向下由事务层 TLP 封装、数据链路层序号加 `LCRC` 校验与物理层 128b/130b 或 PAM4 条带化三级流水构成。
 
-SerDes 差分通道逐对恢复随路时钟消解多线偏斜；PCIe 依托重传与信用流控保无损，CXL 与 NVLink 拓展一致性内存池及多卡直连。
+## PCIe 事务层切分读与三池信用流控
 
-## PCIe 事务层净荷效率与信用流控窗口
+![](fig/pcie_split_credit.svg){width=64%}
 
-```python
-def calc_pcie_tlp_bandwidth(
-    gt_per_s=32.0, lanes=16, encoding=(128, 130),
-    payload_bytes=256, overhead_bytes=22, cpld_credits_bytes=None, rtt_ns=250.0,
-):
-    """核算 PCIe 物理层编码后带宽、事务层 TLP 净荷有效带宽及信用流控窗口限制下的非投递读吞吐。"""
-    raw_gb_s = gt_per_s * (encoding[0] / encoding[1]) * lanes / 8.0
-    posted_gb_s = raw_gb_s * (payload_bytes / (payload_bytes + overhead_bytes))
-    eff_gb_s = (
-        posted_gb_s if cpld_credits_bytes is None else min(posted_gb_s, cpld_credits_bytes / rtt_ns)
-    )
-    return round(raw_gb_s, 2), round(posted_gb_s, 2), round(eff_gb_s, 2)
-```
+内存写采用发后即忘的单向投递事务，内存读则拆分为携带唯一标签的 `MemRd` 请求与异步回传的 `CplD` 完成包。接收端设立投递、非投递与完成三套物理隔离信用池向源端预通告空槽，从根源上杜绝缓冲溢出与写堵读死锁。
 
-`PCIe 5.0 x16` 编码后达 `63.02 GB/s`，`256 B` 投递写净荷达 `58.03 GB/s`；非投递读 `CplD` 信用池须覆盖带宽延迟积。
+## PCIe 最大载荷净荷效率与信用窗口上限
+
+![](fig/pcie_mps_efficiency.svg){width=64%}
+
+在每包固定 22 B 封装开销的 PCIe 5.0 x16 链路上，单包载荷从 8 B 增至 256 B 可令有效净荷带宽从 16.80 GB/s 跃升至 58.03 GB/s。非投递 DMA 读还受完成信用池除以往返延迟的带宽延迟积约束，250 ns 延迟下须配置至少 16 KiB 信用缓冲。
+
+## CXL 复用物理层统一缓存一致性内存域
+
+![](fig/cxl_three_protocols.svg){width=64%}
+
+CXL 直接复用 PCIe 5.0 与 6.0 高速串行引脚，动态时分复合 `CXL.io`、`CXL.cache` 与 `CXL.mem` 三路子协议。加速器可按 64 B 缓存行一致性窥探主机内存，主机亦可凭常规 `load` 与 `store` 指令百纳秒级直访设备扩展内存池。
+
+## NVLink 与 NVSwitch 多卡无阻塞全互连
+
+![](fig/nvlink_nvswitch_fabric.svg){width=64%}
+
+传统 PCIe 树根不足 64 GB/s 的汇聚带宽难以支撑多 GPU 大模型张量并行与全规约集合通信。多颗 GPU 经多芯片 NVSwitch 组成全交叉无阻塞直连织物，提供单卡双向 900 GB/s 至 1.8 TB/s 显存语义直访与硬件网内规约吞吐。

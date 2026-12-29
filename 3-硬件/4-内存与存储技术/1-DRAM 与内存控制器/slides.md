@@ -1,24 +1,22 @@
 # DRAM 与内存控制器
 
-## 本节逻辑脉络与核心问题
+## 1T1C 破坏性读出与行缓冲再生闭环
+<!-- 大纲 单元物理与多级阵列 -->
 
-<!-- 大纲 存储单元与多级并行结构 -->
+![](fig/cell_read_restore.svg){width=64%}
 
-![](fig/roadmap.svg){width=74%}
+字线导通后 25 fF 单元电容与高寄生电容位线电荷共享，仅产生约 55 mV 微弱压差且原态当场破坏。交叉耦合差分灵敏放大器经正反馈将位线拉至满幅锁存为 2 KiB 至 8 KiB 行缓冲，并反向给电容满幅回充。
 
-极简漏电单电容阵列依托多级并行与片上控制器支撑大容量主存。本节依次探讨 1T1C 阵列、命令时序与标准、乱序调度抗干扰及刷新控能。
+## 通道至子阵列六级并行与物理地址映射
 
-## 1T1C 破坏性读出闭环与六级并行结构
+![](fig/dram_hierarchy_mapping.svg){width=64%}
 
-![](fig/cell_hierarchy.svg){width=73%}
+DRAM 按独立通道、锁步内存列、体组、存储体与子阵列层层切分，在截短局部位线的同时提供多体并发通路。缓存行交错映射叠加异或存储体散列可打散二次幂步长冲突，兼收存储体级并行与行缓冲命中之利。
 
-字线导通触发电容与高电容位线电荷共享，差分灵敏放大器再生放大压差并兼作行缓冲满幅回写；通道至子阵列六级组织释放多路并发吞吐。
+## 地址位域交错映射与多体并发度对比
 
-## 物理地址位域切分与存储体交错映射
-
+::: {.并排 left=55%}
 ```python
-def map_dram_address(byte_addr, policy="cacheline_interleave", num_banks=16, row_bytes=8192, line_bytes=64):
-    """将字节物理地址按指定映射策略拆解为 (row, bank, col) 三元组。"""
     line_idx = byte_addr // line_bytes
     cols_per_row = row_bytes // line_bytes
     if policy == "row_locality":
@@ -33,32 +31,31 @@ def map_dram_address(byte_addr, policy="cacheline_interleave", num_banks=16, row
     return row, bank, col
 ```
 
-将存储体索引置于紧邻 `64 B` 缓存行偏移之上，可令连续 `16` 个缓存行均匀散列激活全部存储体流水，并在回绕同体时继续命中行缓冲。
+把存储体索引紧贴在最低 6 位缓存行偏移之上，令连续 16 个 64 B 请求均匀散列激活全部 16 个存储体重叠延迟。当第 17 个缓存行（偏移 1024 B）回绕第 0 号存储体时，依旧命中已打开的第 0 行缓冲。
+:::
 
-## 存储体三类访存时序与主流代际标准
+## 存储体同步状态机与三级延迟阶梯
+<!-- 大纲 命令时序与状态机 -->
 
-<!-- 大纲 命令状态机与代际标准 -->
+![](fig/cmd_timing_timeline.svg){width=64%}
 
-![](fig/cmd_timing_standards.svg){width=73%}
+行命中直接拍发 `RD`，仅需约 14 ns 列选通延迟即可输出首笔突发数据。行关闭需依次经历 `ACT` 与 `RD` 约 28 ns，而行冲突须等满 $t_{\text{RAS}}$ 后串行执行 `PRE`、`ACT` 与 `RD`，耗时逾 42 ns。
 
-行命中仅需 `tCL`，行关闭需 `tRCD` 加 `tCL`，行冲突还须满 `tRAS` 并等待 `tRP`；DDR5 双子通道、LPDDR5X 低摆幅与 HBM3 超宽堆栈各有所专。
+## 核心时序参数与页管理策略取舍
 
-## 周期精确的存储体命令与时序状态机
+| 时序符号 | 物理含义与电路约束根源 | 典型量级 |
+|---|---|---|
+| $t_{\text{RCD}}$ | 发 `ACT` 开启字线至行缓冲建立稳定电平、允许发 `RD`/`WR` 的间隔 | 13.5 至 16 ns |
+| $t_{\text{CL}}$ | 发 `RD` 选通列多路器至首拍数据抵达颗粒外部引脚的延迟 | 13.5 至 16 ns |
+| $t_{\text{RAS}}$ / $t_{\text{RP}}$ | 行最小激活回充窗口（32 至 35 ns）与预充电均衡时间（13.5 至 16 ns） | $t_{\text{RC}} \approx 48\ \text{ns}$ |
+| $t_{\text{CCD\_S}}$ / $t_{\text{CCD\_L}}$ | 跨体组短列间隔（4 拍满载总线）与同体组长列间隔（6 至 8 拍） | 4 至 8 拍时钟 |
 
-::: {.并排 left=46%}
+高空间局部性负载采用开放页策略保留打开行以博取 14 ns 命中捷径。强随机访存负载采用带自动预充电的关闭页命令 `RDA` 与 `WRA`，将高概率异行冲突提前降级为 28 ns 的行关闭访问。
+
+## 周期精确的存储体命令时序状态机
+
+::: {.并排 left=55%}
 ```python
-    def precharge(self, now):
-        """若当前有激活行，满足 tRAS 与列突发完成后发出 PRE 关闭行缓冲。"""
-        if self.open_row is not None:
-            t_pre = max(now, self.act_cycle + self.t_ras, self.col_free_cycle)
-            self.pre_done_cycle = t_pre + self.t_rp
-            self.open_row = None
-        return self.pre_done_cycle
-```
-
-```python
-    def access(self, arrival_cycle, target_row):
-        """服务单笔读请求，返回 (状态分类, 首笔数据就绪周期)。"""
         if self.open_row == target_row:
             t_rd = max(arrival_cycle, self.act_cycle + self.t_rcd, self.col_free_cycle)
             self.col_free_cycle = t_rd + self.t_burst
@@ -74,24 +71,27 @@ def map_dram_address(byte_addr, policy="cacheline_interleave", num_banks=16, row
         self.col_free_cycle = t_rd + self.t_burst
         return outcome, t_rd + self.t_cl
 ```
+
+周期 0 激活第 5 行于周期 28 返回数据，周期 20 复读第 5 行触发行命中仅耗 14 周期。周期 25 改读第 8 行遭遇冲突，因距周期 0 尚不满 32 周期回充下限，`PRE` 推迟至周期 32 发出，至周期 74 才返回数据。
 :::
 
-状态机严格守护 `tRAS` 电荷回充下限与 `tRP`、`tRCD`、`tCL` 间隔，行冲突延迟超过行命中的三倍。
+## 分离队列写排空与 FR-FCFS 乱序重排
+<!-- 大纲 控制器调度与多核 QoS -->
 
-## 内存控制器架构、乱序调度与多核干扰
+![](fig/controller_frfcfs.svg){width=64%}
 
-<!-- 大纲 内存控制器与服务质量 -->
+控制器分离读写队列，依托写队列旁路转发与 80% 至 30% 高低水位线成批写排空，大幅摊薄双向数据总线转向静默开销。FR-FCFS 优先提拔命中当前打开行的请求，把 6 笔交替异行访问的总周期从 258 压缩至 82。
 
-![](fig/controller_qos.svg){width=73%}
+## 多核共享存储体饥饿与三层 QoS 治理
 
-分离读写队列配高低水位线写排空摊薄总线转向开销；FR-FCFS 提拔行命中提升吞吐，在多核混部下需配合批调度与线程分簇防止跨核饥饿。
+![](fig/multicore_qos.svg){width=64%}
 
-## 行命中优先重排序与连续插队上限控制
+多核共享存储体时，流式高局部性线程源源不断的同页命中会持续插队，饿死随机访存核心的关键读缺失。现代系统通过 PAR-BS 时间批协同、TCM 敏感与吞吐分簇洗牌以及硬件带宽限流兑现多租户服务质量。
 
-::: {.并排 left=48%}
+## 行命中优先与公平插队封顶调度模拟
+
+::: {.并排 left=55%}
 ```python
-def pick_next_request(ready_q, open_row, hit_streak, policy="fr_fcfs", streak_cap=4):
-    """在已到达就绪队列中按 FCFS、FR-FCFS 或带插队上限的公平策略选出下一笔请求下标。"""
     if policy == "fcfs" or open_row is None:
         return 0, 0
     if policy == "fair_cap" and hit_streak >= streak_cap and ready_q[0][2] != open_row:
@@ -103,44 +103,20 @@ def pick_next_request(ready_q, open_row, hit_streak, policy="fr_fcfs", streak_ca
     return 0, 0
 ```
 
-```python
-def simulate_scheduler(requests, policy="fr_fcfs", streak_cap=4):
-    """在共享存储体上模拟多线程请求调度，返回各线程平均访存延迟字典与总完成周期。"""
-    pending = sorted(requests, key=lambda r: r[0])
-    ready_q, bank, now, hit_streak = [], DramBank(), 0, 0
-    latencies = {}
-    while pending or ready_q:
-        if not ready_q and pending and now < pending[0][0]:
-            now = pending[0][0]
-        while pending and pending[0][0] <= now:
-            ready_q.append(pending.pop(0))
-        idx, hit_streak = pick_next_request(ready_q, bank.open_row, hit_streak, policy, streak_cap)
-        arr, tid, row = ready_q.pop(idx)
-        _, done_cycle = bank.access(now, row)
-        now = bank.col_free_cycle
-        while pending and pending[0][0] <= now:
-            ready_q.append(pending.pop(0))
-        latencies.setdefault(tid, []).append(done_cycle - arr)
-    avg_lat = {tid: round(sum(v) / len(v), 2) for tid, v in latencies.items()}
-    return avg_lat, done_cycle
-```
+流式线程打开第 0 行后连发 20 笔命中请求时，纯 `"fr_fcfs"` 迫使周期 1 到达的敏感线程苦等 139.0 周期。启用 `streak_cap=3` 的 `"fair_cap"` 限制最多连续插队 3 次后让出存储体，将敏感线程等待压降至 73.0 周期。
 :::
 
-交替行测试中 FR-FCFS 将完成时间从 `258` 缩至 `82` 周期；多核干扰下设置 `streak_cap=3` 将敏感线程等待从 `139.0` 压至 `73.0` 周期。
+## 温度依赖漏电、分级刷新与子阵列并行
+<!-- 大纲 刷新保持与代际演进 -->
 
-## 温度漏电分级刷新、子阵列并行与控能
+![](fig/refresh_salp_rowhammer.svg){width=64%}
 
-<!-- 大纲 刷新保持、缩放与控能 -->
+结温跨过 85 °C 使刷新间隔从 7.8 μs 减半至 3.9 μs，RAIDR 用紧凑布隆过滤器仅对极少数弱行保原频刷新即可消除逾七成刷新命令。子阵列级并行解耦同体内部子阵列的 `PRE` 与 `ACT`，隐藏同体冲突停顿。
 
-![](fig/refresh_salp_power.svg){width=73%}
+## 分级保持刷新吞吐率损耗定量核算
 
-高温漏电倍增与大容量拉长 `tRFC`，布隆过滤器分级刷新消除逾七成刷新；子阵列级并行重叠预充电与激活，多级掉电自刷新压降待机能耗。
-
-## 高温刷新吞吐损耗与布隆过滤器分级刷新
-
+::: {.并排 left=55%}
 ```python
-def calc_refresh_overhead(trefi_ns, trfc_ns, weak_row_ratio=0.01, slow_mult=4):
-    """核算全行统一刷新与基于布隆过滤器的分级保持刷新（RAIDR）吞吐率损耗及节降比例。"""
     if trefi_ns <= 0 or trfc_ns < 0 or slow_mult < 1:
         raise ValueError("invalid refresh timing parameters")
     uniform_loss = trfc_ns / trefi_ns
@@ -150,4 +126,11 @@ def calc_refresh_overhead(trefi_ns, trfc_ns, weak_row_ratio=0.01, slow_mult=4):
     return round(uniform_loss, 4), round(tiered_loss, 4), round(saved_ratio, 4)
 ```
 
-对 `tRFC = 410 ns` 的 `32 Gb` 颗粒，超 `85 °C` 统一刷新损耗翻倍至 `10.51%`；按 `1%` 弱行原频与 `99%` 强行四倍降频可节降 `74.25%` 刷新并压回 `2.71%`。
+32 Gb 颗粒（$t_{\text{RFC}} = 410\ \text{ns}$）在超 85 °C 高温下全行统一刷新吞吐损耗翻倍至 10.51%。按 1% 弱行保 64 ms 刷新、99% 强行放宽 4 倍周期后，直接节降 74.25% 刷新命令并将高温损耗压回 2.71%。
+:::
+
+## 代际标准带宽能效谱系与多级低功耗控能
+
+![](fig/ddr_lpddr_hbm_spectrum.svg){width=64%}
+
+DDR5 双 32 位子通道主攻大容量服务器，LPDDR5X 短走线低摆幅服务移动终端，HBM3 凭硅穿孔叠封与 1024 位硅中介层兑现单栈逾 819 GB/s 带宽及三分之一比特能耗。配合掉电态、自刷新态与内存动态调压调频，主存得以按负载成比例耗能。

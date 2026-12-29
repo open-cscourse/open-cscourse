@@ -1,88 +1,71 @@
-// 3.4.2 机械硬盘几何延迟模型、C-SCAN 磁道调度与温冷归档分层图。
+// 3.4.2 图1：机械磁盘三段访问延迟分解与 C-SCAN 单向循环电梯调度轨迹。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
 
-  // 左栏外框 (0 .. 6.95)
-  rect((0, 0), (6.95, 6.20), radius: 0.12, fill: grey.lighten(60%), stroke: 0.8pt + ink)
-  content((3.47, 5.88), anchor: "center", [*温彻斯特盘片几何与三段访问延迟*])
+  // 左栏：温彻斯特盘片与三段延迟 (0 .. 8.35)
+  rect((0, 0), (8.35, 6.60), radius: 0.14, fill: panel, stroke: 0.8pt + ink)
+  content((4.17, 6.20), anchor: "center", [温彻斯特盘片与三段串行延迟])
 
-  // 盘片同心圆示意
-  let cx = 1.86
-  let cy = 3.85
-  circle((cx, cy), radius: 1.42, fill: white, stroke: 0.85pt + ink)
-  circle((cx, cy), radius: 1.08, fill: accent.lighten(92%), stroke: 0.7pt + accent)
-  circle((cx, cy), radius: 0.75, fill: white, stroke: (paint: ink.lighten(30%), thickness: 0.6pt, dash: "dashed"))
-  circle((cx, cy), radius: 0.28, fill: grey, stroke: 0.8pt + ink)
-
-  // 扇区高亮弧段（简化为小色块示意目标扇区）
-  line((cx + 0.76, cy + 0.45), (cx + 1.02, cy + 0.60), stroke: 3.5pt + warn)
-  content((cx, cy - 1.25), anchor: "center", tiny[同心磁道与扇区])
+  let cx = 1.95
+  let cy = 4.25
+  circle((cx, cy), radius: 1.35, fill: white, stroke: 0.85pt + ink)
+  circle((cx, cy), radius: 0.96, fill: accent.lighten(92%), stroke: 0.7pt + accent)
+  circle((cx, cy), radius: 0.62, fill: white, stroke: (paint: ink.lighten(35%), thickness: 0.6pt, dash: "dashed"))
+  circle((cx, cy), radius: 0.24, fill: grey, stroke: 0.75pt + ink)
+  line((cx + 0.68, cy + 0.40), (cx + 0.92, cy + 0.54), stroke: 3.2pt + bad)
 
   // 音圈磁头臂
-  circle((0.35, 2.38), radius: 0.15, fill: ink, stroke: none)
-  line((0.35, 2.38), (cx - 0.08, cy + 0.88), stroke: 1.8pt + ink)
-  rect((cx - 0.20, cy + 0.80), (cx + 0.04, cy + 0.98), fill: warn, stroke: 0.6pt + ink)
-  // 径向寻道双向箭头
-  line((cx - 0.50, cy + 0.55), (cx - 0.50, cy + 1.18), stroke: 0.75pt + accent, mark: (start: "stealth", end: "stealth", fill: accent, scale: 0.55))
+  circle((0.45, 2.75), radius: 0.14, fill: ink, stroke: none)
+  line((0.45, 2.75), (cx - 0.06, cy + 0.82), stroke: 1.7pt + ink)
+  rect((cx - 0.18, cy + 0.74), (cx + 0.05, cy + 0.92), fill: bad, stroke: 0.6pt + ink)
+  content((cx, 2.55), anchor: "center", tiny[旋转磁道与摆臂])
 
-  // 右侧三段延迟拆解框
-  unit(draw, (3.55, 4.55), (6.75, 5.45),
-    tiny[*1. 寻道延迟 $T_"seek"$* \ 磁臂径向移动 `8.5 ms`],
-    new: true, w: 0.75pt)
-  unit(draw, (3.55, 3.50), (6.75, 4.40),
-    tiny[*2. 旋转等待 $T_"rot"$* \ 等待半圈到位 `4.17 ms`],
-    new: true, w: 0.75pt)
-  unit(draw, (3.55, 2.45), (6.75, 3.35),
-    tiny[*3. 扇区传输 $T_"xfer"$* \ 连续扫过扇区 `200 MiB/s`],
-    bg: okcol.lighten(90%), c: okcol, w: 0.75pt)
+  // 三段延迟框
+  box_node(draw, (3.65, 4.78), (8.05, 5.72),
+    tiny[1. 寻道延迟 $T_"seek"$ (8.5 ms)], bg: accent.lighten(90%), c: accent)
+  box_node(draw, (3.65, 3.68), (8.05, 4.62),
+    tiny[2. 半圈旋转 $T_"rot"$ (4.17 ms)], bg: accent.lighten(90%), c: accent)
+  box_node(draw, (3.65, 2.58), (8.05, 3.52),
+    tiny[3. 扇区传输 $T_"xfer"$ (200 MiB/s)], bg: okcol.lighten(90%), c: okcol)
 
-  // 左下定量鸿沟对比
-  unit(draw, (0.22, 0.20), (3.38, 1.98),
-    tiny[#text(fill: warn)[*随机 `4 KiB` 访问*] \
-      每次耗尽 `12.67 ms` 定位 \ 吞吐仅约 `79 IOPS` \ 有效带宽 `0.31 MiB/s`],
-    bg: warn.lighten(92%), c: warn, w: 0.8pt)
+  // 随机与顺序带宽落差
+  box_node(draw, (0.28, 0.30), (4.02, 2.10),
+    tiny[#text(fill: bad)[随机 4 KiB 读写] \ 定位占时 99.8% \ 78.8 IOPS (0.31 MiB/s)],
+    bg: bad.lighten(92%), c: bad)
+  box_node(draw, (4.30, 0.30), (8.05, 2.10),
+    tiny[#text(fill: okcol)[顺序 64 MiB 传输] \ 单次定位摊薄于长流 \ 带宽 192.4 MiB/s (625 倍)],
+    bg: okcol.lighten(90%), c: okcol)
 
-  unit(draw, (3.58, 0.20), (6.75, 1.98),
-    tiny[#text(fill: okcol)[*顺序 `64 MiB` 传输*] \
-      单次定位被长流摊薄 \ 传输耗时 `320.0 ms` \ 有效带宽 `192.4 MiB/s`],
-    bg: okcol.lighten(90%), c: okcol, w: 0.8pt)
+  // 右栏：C-SCAN 单向循环电梯调度 (8.75 .. 17.20)
+  rect((8.75, 0), (17.20, 6.60), radius: 0.14, fill: panel, stroke: 0.8pt + ink)
+  content((12.97, 6.20), anchor: "center", [C-SCAN 单向循环电梯轨迹])
 
-  // 右栏外框 (7.25 .. 14.20)
-  rect((7.25, 0), (14.20, 6.20), radius: 0.12, fill: grey.lighten(60%), stroke: 0.8pt + ink)
-  content((10.72, 5.88), anchor: "center", [*C-SCAN 电梯调度与温冷归档介质分层*])
-
-  // 右上 C-SCAN 扫描轨迹图
-  rect((7.48, 3.05), (13.98, 5.50), radius: 0.08, fill: white, stroke: 0.7pt + ink)
-  content((10.73, 5.25), anchor: "center", tiny[*磁道坐标轴 (`0` 至 `199`) 与单向循环服务轨迹*])
-  line((7.85, 4.82), (13.60, 4.82), stroke: 0.8pt + ink)
-  for (tx, lbl) in ((7.85, "0"), (8.70, "30"), (9.35, "50"), (11.15, "115"), (13.00, "180"), (13.60, "199")) {
-    line((tx, 4.74), (tx, 4.90), stroke: 0.8pt + ink)
-    content((tx, 5.02), anchor: "center", tiny[#lbl])
+  rect((9.05, 2.15), (16.90, 5.72), radius: 0.10, fill: white, stroke: 0.7pt + ink)
+  line((9.50, 5.05), (16.45, 5.05), stroke: 0.8pt + ink)
+  for (tx, lbl) in ((9.50, "0"), (10.55, "30"), (11.25, "50"), (13.50, "115"), (14.72, "150"), (15.78, "180"), (16.45, "199")) {
+    line((tx, 4.95), (tx, 5.15), stroke: 0.75pt + ink)
+    content((tx, 5.36), anchor: "center", tiny[#lbl])
   }
-  // 轨迹折线: 50 -> 115 -> 180 (正向服务), 180 ..> 199 ..> 0 (快速折返), 0 -> 30 (继续正向)
-  circle((9.35, 4.48), radius: 0.07, fill: accent, stroke: none)
-  line((9.35, 4.48), (11.15, 4.22), stroke: 1.0pt + accent, mark: arrow(accent))
-  circle((11.15, 4.22), radius: 0.07, fill: accent, stroke: none)
-  line((11.15, 4.22), (13.00, 3.96), stroke: 1.0pt + accent, mark: arrow(accent))
-  circle((13.00, 3.96), radius: 0.07, fill: accent, stroke: none)
-  line((13.00, 3.96), (13.60, 3.86), stroke: 0.75pt + accent)
-  line((13.60, 3.86), (7.85, 3.58), stroke: (paint: warn, thickness: 0.8pt, dash: "dashed"), mark: arrow(warn))
-  line((7.85, 3.58), (8.70, 3.35), stroke: 1.0pt + accent, mark: arrow(accent))
-  circle((8.70, 3.35), radius: 0.07, fill: accent, stroke: none)
-  content((11.05, 3.40), anchor: "center", tiny[虚线无服务快速归零，消除边缘磁道饥饿])
 
-  // 右下 温冷存储介质对比
-  unit(draw, (7.48, 1.62), (13.98, 2.84),
-    tiny[*在线温数据层 (企业级充氦 HDD)* \
-      单盘容量逾 `20 TB`，十毫秒级随机定位 \
-      维持主轴高速旋转需持续耗电约 `6` 至 `9 W`],
-    new: true, w: 0.75pt)
+  // 轨迹: 50 -> 115 -> 150 -> 180 -> 199 ..> 0 -> 10 -> 30
+  let pts = ((11.25, 4.65), (13.50, 4.35), (14.72, 4.08), (15.78, 3.80))
+  for i in range(pts.len()) {
+    circle(pts.at(i), radius: 0.08, fill: accent, stroke: none)
+    if i + 1 < pts.len() {
+      line(pts.at(i), pts.at(i + 1), stroke: 1.0pt + accent, mark: arrow(accent))
+    }
+  }
+  line((15.78, 3.80), (16.45, 3.65), stroke: 0.8pt + accent)
+  line((16.45, 3.65), (9.50, 3.20), stroke: (paint: bad, thickness: 0.85pt, dash: "dashed"), mark: arrow(bad))
+  line((9.50, 3.20), (9.85, 2.92), stroke: 1.0pt + accent, mark: arrow(accent))
+  circle((9.85, 2.92), radius: 0.08, fill: accent, stroke: none)
+  line((9.85, 2.92), (10.55, 2.65), stroke: 1.0pt + accent, mark: arrow(accent))
+  circle((10.55, 2.65), radius: 0.08, fill: accent, stroke: none)
+  content((13.55, 2.75), anchor: "center", tiny[虚线触边快速归零])
 
-  unit(draw, (7.48, 0.20), (13.98, 1.44),
-    tiny[*离线冷归档层 (LTO 磁带库与蓝光光盘库)* \
-      顺序流达数百 `MB/s`，装带卷绕定位需数十秒 \
-      离线存放零静态功耗，介质保存寿命达数十年],
-    new: false, w: 0.75pt)
+  box_node(draw, (9.05, 0.30), (16.90, 1.82),
+    tiny[单向递增服务累计跨 378 轨（先来先服务需 610 轨） \ 消除往返抖动并保证内外边缘柱面响应上界],
+    bg: white, c: accent)
 })

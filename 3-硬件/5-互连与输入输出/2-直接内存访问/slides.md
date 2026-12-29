@@ -1,25 +1,22 @@
 # 直接内存访问
 
-## 本节逻辑脉络与核心问题
+## PIO 逐字搬运瓶颈与总线主控卸载
+<!-- 大纲 总线主控卸载与周期窃取 -->
 
-<!-- 大纲 PIO 瓶颈与总线主控原理 -->
+![](fig/pio_vs_dma_path.svg){width=64%}
 
-![](fig/roadmap.svg){width=74%}
+不可缓存 MMIO 读取受制于约 250 ns 的跨总线往返停顿，单核逐字搬运极限吞吐仅 32 MB/s 且耗尽整颗处理器核心。独立 DMA 引擎接管总线主控权后直接在外设与 DRAM 之间发起 64 B 至 256 B 宽突发传输，将算力核心从数据通路中彻底解耦。
 
-高吞吐外设依托独立总线主设备接管成块数据搬移。本节依次剖析主控四步握手、分散聚集双环队列、缓存一致性与 IOMMU 隔离及引擎微结构。
+## 三阶段卸载时间线与总线周期窃取
 
-## PIO 逐字中转瓶颈与 DMA 四步主控闭环
+![](fig/dma_protocol_timeline.svg){width=64%}
 
-![](fig/pio_vs_dma.svg){width=68%}
+完整 DMA 传输浓缩为门铃启动、后台自主突发与单次完成中断三个阶段，处理器仅在首尾介入约 1.40 us。周期窃取机制令 DMA 每传完一笔短突发便主动让出仲裁槽位，在维持接近峰值带宽的同时避免阻塞处理器的末级缓存缺失访存。
 
-不可缓存 MMIO 往返将单核 PIO 吞吐锁死在数十兆字节每秒；DMA 仅在首尾敲门铃与响应单次中断，配合周期窃取兼顾高带宽与低访存抖动。
+## PIO 与 DMA 吞吐延迟定量账本
 
-## PIO 与 DMA 延迟吞吐及核占用定量核算
-
+::: {.并排 left=55%}
 ```python
-def compare_pio_vs_dma(total_bytes, word_bytes=8, pio_roundtrip_ns=250.0,
-                       dma_setup_ns=600.0, dma_irq_ns=800.0, link_bw_gbps=7.0):
-    """定量对比 PIO 逐字搬运与 DMA 突发传输的总耗时、CPU 占用时间及加速比。"""
     num_words = (total_bytes + word_bytes - 1) // word_bytes
     pio_wall_ns = num_words * pio_roundtrip_ns
     dma_xfer_ns = total_bytes / link_bw_gbps
@@ -32,22 +29,32 @@ def compare_pio_vs_dma(total_bytes, word_bytes=8, pio_roundtrip_ns=250.0,
     }
 ```
 
-搬运 `1 MiB` 数据块时，DMA 将总耗时从 `32.77 ms` 缩短至 `151.20 us`（提速 `216.72` 倍），处理器核介入耗时仅 `1.40 us`（低于 `1%`）。
+| 传输规模 | PIO 耗时 | DMA 耗时 | 核介入 | 加速比 |
+|---|---|---|---|---|
+| 4 KiB | 128.00 us | 1.99 us | 1.40 us | 64.48 倍 |
+| 1 MiB | 32.77 ms | 151.20 us | 1.40 us | 216.72 倍 |
+| 16 B | 0.50 us | 1.40 us | 1.40 us | 内联直写优 |
+:::
 
-## 物理页碎片、分散聚集与无锁双环队列
+搬运 1 MiB 数据块时 DMA 端到端提速 216.72 倍并释放逾 99.995% 处理器周期。数十字节以内的短命令则直接内联进门铃写事务以省去描述符与中断开销。
 
-<!-- 大纲 分散聚集与双环描述符队列 -->
+## 物理页碎片与分散聚集描述符表
+<!-- 大纲 分散聚集与无锁双环队列 -->
 
-![](fig/sg_ring_queue.svg){width=67%}
+![](fig/scatter_gather_sgl.svg){width=64%}
 
-分散聚集描述符表跨离散物理页一次聚合成帧；每核绑定的 SQ 与 CQ 双环形缓冲配合批量门铃及回绕相位翻转位消除锁争用与 MMIO 轮询。
+进程虚拟空间连续的大块缓冲区经操作系统页表映射后往往散落在碎片化的非连续 DRAM 物理页帧上。主存中的分散聚集列表记录各段物理基址与长度，引导 SG-DMA 硬件单次门铃自动跨页读取拼帧，免除内核中转复制与逐页中断。
 
-## 门铃批处理与完成队列相位翻转位
+## 生产者消费者双环形队列与相位翻转
 
-::: {.并排 left=54%}
+![](fig/sq_cq_ring.svg){width=64%}
+
+高速外设为每颗处理器核心独立绑定提交队列 SQ 与完成队列 CQ，驱动在可缓存主存连续填好多条描述符后仅写一次 MMIO 门铃。完成项内嵌 1 比特相位翻转位，每次回绕越过 0 号槽位时双方将期望相位取反，无需清零旧表项即可精准辨识新完成记录。
+
+## 门铃批处理与免清零完成环轮询
+
+::: {.并排 left=55%}
 ```python
-    def ring_doorbell_and_run(self):
-        """CPU 批量写一次门铃寄存器，DMA 引擎顺序消费全部待处理 SGL 并翻转回绕相位。"""
         self.doorbell_tail = self.sq_tail
         while self.sq_head != self.doorbell_tail:
             req_id, sgl = self.sq[self.sq_head]
@@ -63,8 +70,6 @@ def compare_pio_vs_dma(total_bytes, word_bytes=8, pio_roundtrip_ns=250.0,
 ```
 
 ```python
-    def poll_completions(self):
-        """CPU 仅凭主存中完成项的相位位匹配收割完成状态，无需设备清零旧表项。"""
         done = []
         while self.cq[self.cq_head]["phase"] == self.cpu_phase:
             cqe = self.cq[self.cq_head]
@@ -76,38 +81,33 @@ def compare_pio_vs_dma(total_bytes, word_bytes=8, pio_roundtrip_ns=250.0,
 ```
 :::
 
-每次越过 `0` 号槽回绕时双方独立翻转期望相位，处理器纯读主存即可精准区分新完成项与上圈旧项。
+门铃批处理将不可缓存 PCIe 写开销均摊至整批请求。配合中断合并与内核软中断轮询，百万级 IOPS 下的单包控制成本可压缩至数十个时钟周期。
 
-## 非一致性缓存隐患与 IOMMU 地址隔离
+## 私有写回缓存竞态与硬件一致性窥探
+<!-- 大纲 缓存同步、IOMMU 与片上引擎 -->
 
-<!-- 大纲 缓存一致性与 IOMMU 隔离 -->
+![](fig/cache_coherence_sync.svg){width=64%}
 
-![](fig/coherence_iommu.svg){width=66%}
+非一致性平台上外设绕过处理器私有写回缓存直访 DRAM，驱动必须在发送敲门铃前刷回脏行、在接收读取前按缓存行对齐作废旧副本。服务器平台则依托片上目录窥探与 DDIO 技术将收包直接注入共享末级缓存，彻底省去软件刷缓存开销。
 
-绕过私有写回缓存会诱发收发双向陈旧数据错乱；IOMMU 按不可伪造的设备号查独立 I/O 页表翻译 IOVA，兼顾用户态零拷贝与防 DMA 攻击。
+## IOMMU 设备侧地址转换与越界隔离
 
-## 显式刷缓存同步与 IOVA 页表权限核验
+![](fig/iommu_isolation.svg){width=64%}
 
-::: {.并排 left=48%}
+IOMMU 依据互连硬件强制附加的请求者标识符定位外设专属的独立 I/O 页表，将受控的设备虚拟地址 IOVA 转换为真实物理地址并核验读写权限。该硬件隔离层既能把碎片物理页重映射为连续 IOVA，又能安全支撑用户态直通零拷贝并阻断越界篡改内核的 DMA 攻击。
+
+## 显式刷洗作废原语与 IOVA 权限核验
+
+::: {.并排 left=55%}
 ```python
-    def clean_range(self, addr, length):
-        """外设发送前由驱动显式刷回脏缓存行至 DRAM（DMA_TO_DEVICE）。"""
         start = (addr // self.line_bytes) * self.line_bytes
         for base in range(start, addr + length, self.line_bytes):
             if base in self.cache and self.cache[base][0]:
                 self.dram[base : base + self.line_bytes] = self.cache[base][1]
                 self.cache[base][0] = False
-
-    def invalidate_range(self, addr, length):
-        """外设接收后由驱动显式作废缓存行以强制重读 DRAM（DMA_FROM_DEVICE）。"""
-        start = (addr // self.line_bytes) * self.line_bytes
-        for base in range(start, addr + length, self.line_bytes):
-            self.cache.pop(base, None)
 ```
 
 ```python
-    def translate(self, dev_id, iova, access="R"):
-        """拦截外设 DMA 事务，核验设备身份、页表命中与读写权限并返回物理地址。"""
         vpn, offset = divmod(iova, self.page_bytes)
         entry = self.io_pt.get((dev_id, vpn))
         if entry is None:
@@ -119,22 +119,18 @@ def compare_pio_vs_dma(total_bytes, word_bytes=8, pio_roundtrip_ns=250.0,
 ```
 :::
 
-发送门铃前执行 `Clean` 刷回脏行，收包中断后执行 `Invalidate` 作废旧副本；IOMMU 当场拦截跨设备与越权写请求。
+发送前刷回脏行与接收后作废旧缓存消除了主存视图偏差。IOMMU 按设备号隔离的 `translate` 核验从硬件根端口守住了物理主存安全边界。
 
-## 片上 DMA 双接口微结构与二维步长预取
+## 片上 DMA 双接口微结构与二维双缓冲
 
-<!-- 大纲 DMA 引擎微结构与二维分块 -->
+![](fig/dma_engine_2d.svg){width=64%}
 
-![](fig/dma_microarch.svg){width=68%}
+片上引擎通过 32 位轻量从接口接收配参，依靠 128 至 512 位宽 AXI4 主接口连续拍发多笔在途未决事务填满带宽延迟积。弹性 FIFO 与字节桶形移位器无损拼接非对齐字节流，二维步长计数器则驱动片上 SRAM 乒乓双缓冲在后台并行预取下一张量子块。
 
-窄从口接收配参，宽 AXI4 主口多笔在途突发填满带宽延迟积；弹性 FIFO 与桶形移位器拼接非对齐字节，二维步长引擎驱动暂存器双缓冲。
+## 4 KiB 突发切分与二维步长张量提取
 
-## AXI 边界突发切分与二维步长张量搬运
-
-::: {.并排 left=52%}
+::: {.并排 left=55%}
 ```python
-def split_axi_bursts(start_addr, total_bytes, beat_bytes=16, max_beats=16, boundary=4096):
-    """将长传输按 AXI4 最大突发拍数与 4 KiB 地址边界切分为合法突发事务列表。"""
     bursts = []
     cur_addr, rem = start_addr, total_bytes
     max_burst_bytes = beat_bytes * max_beats
@@ -148,8 +144,6 @@ def split_axi_bursts(start_addr, total_bytes, beat_bytes=16, max_beats=16, bound
 ```
 
 ```python
-def dma_copy_2d_stride(dram, scratchpad, src_base, dst_base, x_bytes, y_rows, src_stride, dst_stride):
-    """硬件二维步长 DMA 将主存行主序大矩阵中的子分块紧凑搬移至片上暂存器。"""
     for row in range(y_rows):
         s_off = src_base + row * src_stride
         d_off = dst_base + row * dst_stride
@@ -158,4 +152,4 @@ def dma_copy_2d_stride(dram, scratchpad, src_base, dst_base, x_bytes, y_rows, sr
 ```
 :::
 
-硬件切分器严守 `4 KiB` 从设备译码边界，二维嵌套计数器跨步提取矩阵子块装入乒乓缓冲以隐藏主存延迟。
+硬件突发切分器严守 AXI 协议禁止跨越 4 KiB 从设备译码边界的铁律。二维步长引擎将跨行距的子矩阵紧凑搬入暂存器双缓冲以隐藏百纳秒级主存延迟。
