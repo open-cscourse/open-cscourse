@@ -1,22 +1,21 @@
 # 软件漏洞与防护
 
-## 本节逻辑脉络与核心问题
+## 栈帧反向生长几何与返回地址覆写劫持
+<!-- 大纲 内存破坏同源机理 -->
 
-<!-- 大纲 缓冲区溢出与代码注入 -->
+![](fig/stack_frame_overflow.svg){width=48%}
 
-![](fig/roadmap.svg){width=74%}
+非内存安全系统语言将可写业务数组与保存的函数返回地址混置于同一虚拟地址空间，未限长写入越过数组末尾覆写返回地址并在 `ret` 时劫持指令流。
 
-承接第 9.1.1 节信任边界与威胁模型，本节依次剖析内存破坏同源机理、多层内存防护与返回导向编程博弈，以及操作系统接口与残留数据漏洞。
+## 堆释放后使用与悬垂虚表指针劫持
 
-## 调用栈帧排布、线性溢出注入与同源内存破坏家族
+![](fig/uaf_vptr_hijack.svg){width=48%}
 
-![](fig/stack_overflow_int.svg){width=74%}
+动态堆对象释放归还后残留的悬垂指针仍指向原堆槽地址；分配器将该热槽位复用作可控缓冲区并覆盖首部虚表指针 `vptr` 后，虚函数调用即跳往恶意目标。
 
-调用栈向低地址生长而局部数组向高地址连续递增写入，未限长拷贝越过数组末尾覆写返回地址劫持控制流；堆释放后重用与格式化串共享混放病根。
+## 有符号长度转换与乘法截断回绕校验
 
-## 有符号长度隐式提升与 32 位乘法截断溢出核验
-
-::: {.并排 left=48%}
+::: {.并排 left=55%}
 ```python
     # 脆弱路径 仅做有符号上界比较，负数隐式转为 32 位无符号大整数
     naive_len_pass = req_len <= max_buf
@@ -32,19 +31,24 @@
 ```
 :::
 
-有符号负数 `-16` 绕过单侧上界判断后转为无符号巨数；`0x10000004 * 16` 模 $2^{32}$ 截断仅分 `64B` 小块却写入逾 `4 GiB`。
+有符号负数隐式转为无符号巨量字节数或 32 位无符号乘法溢出回绕都会击穿缓冲区边界，必须施加非负双侧校验与整数除法前置防溢出守卫。
 
-## 写异或执行防护与返回导向编程小配件链式接力
+## 栈金丝雀哨兵与写异或执行页表防护
+<!-- 大纲 多层内存防护与代码复用 -->
 
-<!-- 大纲 内存攻击防护与返回导向编程 -->
+![](fig/canary_and_nx.svg){width=48%}
 
-![](fig/mitigation_rop_cfi.svg){width=74%}
+编译器在局部数组与控制指针间安插随机金丝雀哨兵字拦截连续栈覆盖，硬件页表不可执行位（NX 位）强制兑现写异或执行不变量以终结直接机器码注入。
 
-页表 `NX` 位禁止在栈与堆页取指终结直接代码注入；返回导向编程以 `RSP` 充当虚拟程序计数器，串联既有 `R-X` 代码段小配件实现任意调用。
+## 返回导向编程小配件链式接力机理
 
-## 多层返回栈防护判定与小配件链式调度沙箱
+![](fig/rop_gadget_chain.svg){width=48%}
 
-::: {.并排 left=48%}
+在数据栈不可取指约束下，返回导向编程（ROP）搜集既有可执行代码页中以 `ret` 结尾的短指令小配件，以 `RSP` 充当虚拟程序计数器链式拼出系统调用。
+
+## 多层返回栈防护与小配件链调度沙箱
+
+::: {.并排 left=55%}
 ```python
     if canary is not None:
         observed_canary = struct.unpack_from("<Q", frame, buf_size)[0]
@@ -75,10 +79,11 @@
 ```
 :::
 
-栈金丝雀拦截连续覆盖却怕信息泄露回填；硬件只读影子栈在 `ret` 时双栈独立核对返回地址，直接阻断伪造 ROP 栈链。
+栈金丝雀遭定点跳写或信息泄露回填后即失效，唯有启用硬件只读影子栈独立核对返回地址才能在 `ret` 出口彻底阻断小配件链劫持。
 
-## 32 位与 64 位地址空间随机化位熵及泄露降熵核算
+## 地址空间随机化位熵核算与泄露降熵
 
+::: {.并排 left=55%}
 ```python
 def evaluate_aslr_entropy(
     random_bits: int, leaked_bits: int = 0, probes_per_sec: float = 500.0
@@ -93,19 +98,25 @@ def evaluate_aslr_entropy(
     expected_seconds = expected_trials / probes_per_sec
 ```
 
-每秒 `500` 次探测下，32 位 `16 bit` 随机熵期望 `131` 秒即被撞破，64 位 `28 bit` 需 `6.21` 天；但单次指针泄露即令全局随机熵归零。
+| 架构与场景 | 有效熵 | 候选基址数 | 500 次/秒耗时 |
+|---|---|---|---|
+| 32 位共享库 | 16 位 | 65,536 | 131.07 秒 |
+| 64 位共享库 | 28 位 | 268,435,456 | 6.21 天 |
+| 泄露单枚指针 | 0 位 | 1 | 0.002 秒 |
+:::
 
-## 文件竞态窗口、跨通道注入与残留数据死存储陷阱
+64 位系统将共享库随机基址空间扩大至两亿以上，但模块内部符号偏移固定，单次 8 字节指针泄露即可反推出精确基址令随机熵归零。
 
-<!-- 大纲 路径、竞态与残留数据漏洞 -->
+## 控制流完整性与硬件只读影子栈
 
-![](fig/toctou_path_remanence.svg){width=74%}
+![](fig/aslr_cfi_shadow_stack.svg){width=48%}
 
-两步路径调用留出符号链接替换时间窗；SQL 与命令拼接混同数据与语法通道；末尾普通 `memset` 易被死存储消除删去，须调 `explicit_bzero`。
+前向控制流完整性校验间接调用落点标记与函数类型签名等价类，后向硬件影子栈在调用与返回时双栈硬件比对，配合内存安全语言从源头收敛攻击面。
 
-## 真实路径规范化前缀约束与无跟随句柄原子绑定
+## 规范路径前缀约束与跨通道语法分离
+<!-- 大纲 系统接口竞态与残留防护 -->
 
-::: {.并排 left=50%}
+::: {.并排 left=55%}
 ```python
 def resolve_confined_path(base_dir: str, user_rel_path: str) -> str | None:
     """规范化解析真实文件系统路径，拦截 ../ 目录遍历与指向根目录外的符号链接。"""
@@ -119,7 +130,46 @@ def resolve_confined_path(base_dir: str, user_rel_path: str) -> str | None:
     return real_target
 ```
 
+| 交互场景 | 脆弱单通道混拼 | 稳健通道分离接口 |
+|---|---|---|
+| 文件访问 | 字符串拼路径黑名单 | `realpath` 规范化前缀约束 |
+| 数据库查询 | 拼接 SQL 改变语法树 | 参数化预编译冻结语法树 |
+| 子进程执行 | 经外壳解释元字符 | `execve` 定长数组直传 |
+:::
+
+调用 `realpath` 展开软链接后再核验基准目录前缀可根除目录遍历，跨组件调用须严格贯彻控制语法与不可信外部数据的通道分离。
+
+## 文件检查与使用竞态及句柄原子绑定
+
+![](fig/toctou_fd_binding.svg){width=48%}
+
+分两步调用 `access` 与 `open` 重复解析路径会被并发符号链接掉包击穿，应以单次无跟随打开取得文件描述符 `fd` 并将权限核验锁定在同一内核索引节点上。
+
+## 两步路径竞态与无跟随句柄绑定实现
+
+::: {.并排 left=55%}
 ```python
+def vulnerable_access_then_open(
+    vfs: MiniVFS, path: str, caller_uid: int, payload: bytes, race_hook=None
+) -> str:
+    """脆弱的两步路径调用，access 检查与 open 打开之间存在竞态替换窗口。"""
+    checked = vfs.lookup(path, follow_symlink=True)
+    if checked is None or checked.owner_uid != caller_uid:
+        return "DENIED_AT_CHECK"
+    if race_hook is not None:
+        race_hook()
+    opened = vfs.lookup(path, follow_symlink=True)
+    if opened is None:
+        return "ENOENT"
+    opened.data[:] = payload
+    return f"WROTE_INODE_{opened.inode_id}"
+```
+
+```python
+def atomic_open_nofollow(
+    vfs: MiniVFS, path: str, caller_uid: int, payload: bytes, post_open_hook=None
+) -> str:
+    """单次 O_NOFOLLOW 打开将句柄直接绑定至底层索引节点，根治路径重解析竞态。"""
     bound_inode = vfs.lookup(path, follow_symlink=False)
     if bound_inode is None:
         return "REJECTED_SYMLINK_OR_MISSING"
@@ -133,15 +183,10 @@ def resolve_confined_path(base_dir: str, user_rel_path: str) -> str | None:
 ```
 :::
 
-`realpath` 彻底展开回退与软链后核验根目录前缀；`O_NOFOLLOW` 单次打开将 `fstat` 与写入全程绑定至同一内核索引节点。
+借 `O_NOFOLLOW` 在单次查找末端拒止软链接并直接对已绑定的 `bound_inode` 校验属主与写入，即可彻底免疫目录项并发重命名干扰。
 
-## 软件漏洞根源与纵深防御体系总览
+## 结构体填充残留与死存储清零失效防护
 
-| 漏洞与防护维度 | 底层脆弱根源 | 核心攻击与绕过手段 | 现代纵深根治与缓解准则 |
-|---|---|---|---|
-| 栈与堆内存边界 | 数据数组与控制指针同空间无边界混置 | 栈溢出代码注入、堆 UAF 劫持虚表 `vptr` | 栈金丝雀、页表 `NX` 位、Rust 编译期所有权与边界检查 |
-| 整数与格式通道 | 补码模截断回绕与变参格式串控制混同 | 负数转无符号巨量拷贝、`%p` 泄露与 `%n` 定点写 | 双侧非负校验、除法前置防溢出守卫、固定常量格式串 |
-| 代码复用与控制流 | 既有 `R-X` 代码片段可被篡改指针串联 | 信息泄露破除 ASLR 后发起 ROP 小配件链 | 64 位高熵 ASLR、前向细粒度 CFI、硬件影子栈与 PAC |
-| 路径、竞态与残留 | 语法数据同道、重复路径解析与死存储消除 | `../` 逃逸、SQL 注入、TOCTOU 掉包、密钥残留 | `realpath` 约束、参数化预编译、`O_NOFOLLOW` 句柄、`explicit_bzero` |
+![](fig/dse_and_remanence.svg){width=48%}
 
-单进程防护仍面临复杂逻辑缺陷，第 9.1.3 节将进一步引入身份认证、访问控制与最小权限沙箱隔离以限制失守后的爆炸半径。
+跨信任边界外发结构体前须整块清零以消除对齐空洞历史残留，擦除局部密钥必须调用带编译屏障的 `explicit_bzero` 或 `memset_s` 防止被死存储消除删去。

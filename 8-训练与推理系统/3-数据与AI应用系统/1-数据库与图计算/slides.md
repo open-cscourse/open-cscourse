@@ -1,22 +1,16 @@
 # 数据库与图计算
 
-## 本节逻辑脉络与核心问题
-
+## 行式分槽数据页与列式向量化扫描
 <!-- 大纲 应用数据存储与数据库 -->
 
-![](fig/roadmap.svg){width=63%}
+![](fig/row_vs_columnar.svg){width=64%}
 
-围绕大模型离线语料入口与在线检索应用入口，数据底座须按提问方式定制物理布局。本节依次剖析三类应用数据库、崩溃恢复引擎与图计算系统。
+- 联机事务处理采用行式分槽页将整条元组连续存放，配合关系代数谓词下推与代价优化器，使高并发单键点查与整行修改仅接触单张数据页。
+- 联机分析处理采用列式存储按属性列垂直拆解，精准跳过无关宽列读取，结合同构编码压缩与单指令多数据流寄存器并行归约成倍提升聚合吞吐。
 
-## 行式事务、列式分析与高维向量近邻索引
+## 列式游程编码压缩与混合过滤机制对比
 
-![](fig/oltp_olap_vector.svg){width=65%}
-
-OLTP 行式存储配代价优化器服务高并发点查更新，OLAP 列式存储借游程字典压缩与 SIMD 批扫描加速聚合，IVF-PQ 与 HNSW 实现近似最近邻检索。
-
-## 列式游程压缩扫描与 IVF-PQ 子空间码本量化
-
-::: {.并排 left=48%}
+::: {.并排 left=55%}
 ```python
 def rle_encode_column(values: list[str]) -> list[tuple[str, int]]:
     """对列式存储中的连续重复属性列执行游程编码压缩。"""
@@ -35,6 +29,47 @@ def rle_encode_column(values: list[str]) -> list[tuple[str, int]]:
 ```
 
 ```python
+def rle_filter_count(runs: list[tuple[str, int]], target: str) -> int:
+    """直接在游程编码压缩态上统计满足等值谓词的行数而无需解压整列。"""
+    return sum(cnt for val, cnt in runs if val == target)
+```
+:::
+
+游程编码把排序后连续重复的属性列浓缩为数值与计数二元组，`rle_filter_count` 无需将列块还原为原始宽数组即可直接在压缩态完成谓词过滤计数。
+
+## 倒排文件粗桶剪枝与乘积量化查表
+
+![](fig/ivfpq_quantization.svg){width=64%}
+
+- 高维空间薄壳效应令精确空间划分树退化为线性扫描，倒排文件先用粗聚类将搜索范围收敛至最近的 `nprobe` 个桶以剪除绝大多数无关候选。
+- 乘积量化将 768 维单精度向量切分为 48 段正交子向量并映射为 1 B 码本编号，使亿级底库压缩码仅占 4.47 GiB，并借非对称查表消除浮点乘法。
+
+## 乘积量化入桶编码与非对称距离检索
+
+::: {.并排 left=55%}
+```python
+    def search(self, query: list[float], top_k: int, nprobe: int) -> tuple[list[int], int]:
+        """仅探测最近 nprobe 个桶，并用非对称距离查表（ADC）估算近似最近邻。"""
+        probed = sorted(
+            range(len(self.coarse)), key=lambda i: _sq_l2(query, self.coarse[i])
+        )[:nprobe]
+        adc_table = [
+            [
+                _sq_l2(query[m * self.sub_dim : (m + 1) * self.sub_dim], cent)
+                for cent in self.codebooks[m]
+            ]
+            for m in range(self.m_sub)
+        ]
+        scored: list[tuple[float, int]] = []
+        for b_id in probed:
+            for vec_id, codes in self.buckets[b_id]:
+                approx_d = sum(adc_table[m][codes[m]] for m in range(self.m_sub))
+                scored.append((approx_d, vec_id))
+        scored.sort(key=lambda item: item[0])
+        return [vid for _, vid in scored[:top_k]], len(scored)
+```
+
+```python
     def add(self, vec_id: int, vec: list[float]) -> None:
         """将向量归入最近粗聚类桶，并按正交子空间量化为紧凑码本编号。"""
         b_id = min(range(len(self.coarse)), key=lambda i: _sq_l2(vec, self.coarse[i]))
@@ -50,19 +85,26 @@ def rle_encode_column(values: list[str]) -> list[tuple[str, int]]:
 ```
 :::
 
-游程编码将连续重复列值浓缩为计数二元组以直接在压缩态过滤；IVF-PQ 归入粗聚类桶后按正交子空间量化为 `1 B` 码本编号以大幅缩减内存。
+`add` 在建库期将高维向量离散化为定长字节码串，`search` 在查询期预先算好查询子向量到各码本质心的距离表，将高维内积转化为高速查表累加。
 
-## WAL 预写日志、ARIES 恢复与双引擎架构对比
+## 分层可导航小世界图与内联位图过滤
 
+![](fig/hnsw_routing.svg){width=64%}
+
+- 分层可导航小世界图在稀疏高层利用长程边执行纯贪心快跳定位目标邻域，下沉至第 0 层全量图后维护宽度为 `efSearch` 的动态队列精细搜索。
+- 附带元数据条件时，低选择率令后置过滤召回塌缩，高选择率令前置过滤破坏图连通，内联位图允许路由借道禁入桥接顶点并仅将合法顶点纳入结果。
+
+## 预写式日志落盘序与三阶段幂等恢复
 <!-- 大纲 崩溃一致性与存储引擎 -->
 
-![](fig/wal_btree_lsm.svg){width=63%}
+![](fig/wal_aries_recovery.svg){width=64%}
 
-`Steal/No-Force` 依托两条 WAL 铁律配合 ARIES 分析、重做历史与补偿日志撤销兑现原子持久性；底层引擎在读优 B+ 树与写优 LSM-Tree 间权衡。
+- 缓冲池采用允许未提交脏页换出且提交免刷数据页的 Steal 与 No-Force 策略，依靠脏页落盘前先刷前像日志和提交时顺序刷日志两条规则兑现原子持久性。
+- 断电重启后 ARIES 自最近模糊检查点出发，依次执行正向分析定出未提交事务、按 `pageLSN` 正向重演全部历史以及逆向回滚并追加补偿日志保证幂等。
 
-## Steal/No-Force 两条预写式日志落盘铁律
+## 脏页淘汰先刷日志与提交仅刷日志实现
 
-::: {.并排 left=52%}
+::: {.并排 left=55%}
 ```python
     def steal_flush_page(self, page_id: str) -> None:
         """Steal 策略淘汰未提交脏页落盘前，必须先将关联 Undo 日志刷入磁盘。"""
@@ -87,10 +129,18 @@ def rle_encode_column(values: list[str]) -> list[tuple[str, int]]:
 ```
 :::
 
-`steal_flush_page` 确保未提交脏页落盘前含旧值前像的日志必先落盘以守卫原子性；`commit` 免刷随机数据页而仅顺序刷提交日志以守卫持久性。
+`steal_flush_page` 强制在脏数据页覆写磁盘前刷盘关联前像日志以保障可回滚原子性，`commit` 将随机页写转化为紧凑顺序日志追加以提升提交吞吐。
 
-## LSM-Tree 位数组布隆过滤器剪枝空查读放大
+## 原地页更新平衡树与日志结构合并树
 
+![](fig/btree_vs_lsm.svg){width=64%}
+
+- B+ 树凭借常驻内存的高扇出路由页实现单次读盘点查与高效范围扫描，但百字节随机修改也须原地刷回整张 16 KiB 脏页并引发页分裂写放大。
+- 日志结构合并树将增改与删除墓碑先写入内存 `MemTable`，冻结后整块顺序刷为不可变 SSTable 并由后台线程分层归并，彻底把随机写转为顺序流。
+
+## 位数组布隆过滤器剪枝空查读放大
+
+::: {.并排 left=55%}
 ```python
     def _positions(self, key: str) -> list[int]:
         digest = hashlib.sha256(key.encode("utf-8")).digest()
@@ -106,19 +156,51 @@ def rle_encode_column(values: list[str]) -> list[tuple[str, int]]:
         return all(self.bits[pos >> 3] & (1 << (pos & 7)) for pos in self._positions(key))
 ```
 
-每个不可变 `SSTable` 附带每键约 `10` 比特的内存布隆过滤器，发现任一哈希位为零即可断定目标键缺失，以低于 `1%` 误报率拦截无效读盘。
+```python
+    def get(self, key: str) -> str | None:
+        """由新到旧依次探测 MemTable 与各层 SSTable，借布隆过滤器跳过不含目标键的文件。"""
+        if key in self.memtable:
+            return self.memtable[key]
+        for lvl_tables in self.levels:
+            for tbl in reversed(lvl_tables):
+                if not tbl.bloom.might_contain(key):
+                    self.bloom_skips += 1
+                    continue
+                self.sst_probes += 1
+                lo, hi = 0, len(tbl.entries) - 1
+                while lo <= hi:
+                    mid = (lo + hi) // 2
+                    mk, mv = tbl.entries[mid]
+                    if mk == key:
+                        return mv
+                    if mk < key:
+                        lo = mid + 1
+                    else:
+                        hi = mid - 1
+        return None
+```
+:::
 
-## CSR 稀疏图存储、BSP 超步与顶点切分 GAS
+每个不可变 SSTable 在内存中附带每键约 10 比特的布隆过滤器，发现任一哈希比特为 0 即可断定目标键缺失，以 0.82% 的极低误报率拦截空查读盘。
 
+## 压缩稀疏行双数组与整体同步并行超步
 <!-- 大纲 图计算系统 -->
 
-![](fig/csr_bsp_graphcut.svg){width=64%}
+![](fig/csr_bsp_superstep.svg){width=64%}
 
-自然图受困于随机访存与幂律超级枢纽倾斜。单机采用 CSR 平坦双数组与重编号改善缓存命中，集群经 BSP 超步协同并以顶点切分 GAS 消除枢纽热点。
+- 压缩稀疏行利用 `row_ptr` 行偏移数组与 `col_idx` 连续邻居数组消除每条边的指针开销，结合社区局部性重编号大幅改善处理器缓存行命中率。
+- 分布式图引擎采用站在单个顶点视角的局部计算接口，按整体同步并行超步依次完成局部状态更新、本地消息预合并浓缩与全局同步屏障推进。
 
-## CSR 超步消息预合并与度感知顶点切分
+## 幂律超级枢纽图边切分与顶点切分对比
 
-::: {.并排 left=50%}
+![](fig/edge_vs_vertex_cut.svg){width=64%}
+
+- 自然图服从幂律度分布，传统按顶点分机的边切分使持有百万度超级枢纽的单机独自遍历两百万条边并承受百余万条跨网消息，沦为严重拖尾慢节点。
+- 按边分机的顶点切分将枢纽关联边均摊至 16 台机器并行执行 Gather 局部归约，经主从镜像同步把围绕该枢纽的跨机流量压至封顶 30 条标量消息。
+
+## 超步消息聚合与度感知顶点切分实现
+
+::: {.并排 left=55%}
 ```python
     for _ in range(supersteps):
         inbox = [0.0] * n
@@ -150,16 +232,16 @@ def rle_encode_column(values: list[str]) -> list[tuple[str, int]]:
 ```
 :::
 
-超步循环沿 `CSR` 连续切片累加消息并在屏障处同步更新；度感知顶点切分令低度顶点零镜像聚簇，仅拆分超级枢纽将跨机流量压至标量镜像级。
+超步循环沿 `col_idx` 连续切片累加邻居贡献并在屏障处同步更新状态；度感知顶点切分将边聚簇至低度端点机器，仅拆分高阶枢纽以摊平计算热点。
 
-## 数据存储与图计算核心架构谱系选型对照
+## 五类核心数据存储与图计算底座选型对照
 
-| 系统范式 | 内存与外存核心布局 | 关键加速与一致性机制 | 典型系统与 AI 场景 |
+| 系统范式 | 内存与外存核心布局 | 关键加速与一致性机制 | 典型系统与应用场景 |
 |---|---|---|---|
-| 行式关系库（OLTP） | 分槽页整行连续存放配 B+ 树 | 代价优化器、MVCC 与 WAL 恢复 | `PostgreSQL`、`MySQL`，会话账本 |
-| 列式分析库（OLAP） | 按列独立连续分块（SoA） | 游程字典压缩、`SIMD` 向量化批扫 | `ClickHouse`、`Parquet`，语料统计 |
-| 向量数据库（ANN） | IVF-PQ 码本或 HNSW 多层图 | 粗桶剪枝加 `ADC` 查表、跳表束搜索 | `Faiss`、`Milvus`，RAG 语义检索 |
-| 追加合并键值（LSM） | 内存 `MemTable` 加多层 `SSTable` | 后台归并 `Compaction`、布隆过滤器 | `RocksDB`、`TiKV`，高吞吐状态存储 |
-| 分布式图计算系统 | `CSR` 双数组加局部性重编号 | `BSP` 超步合并、顶点切分 `GAS` | `Pregel`、`PowerGraph`、`DGL` |
+| 行式关系库（OLTP） | 分槽页整行连续存放配 B+ 树 | 代价优化器、MVCC 与 WAL 恢复 | PostgreSQL、MySQL，在线会话账本 |
+| 列式分析库（OLAP） | 按列独立连续分块（SoA） | 游程字典压缩、SIMD 向量化批扫 | ClickHouse、Parquet，海量语料统计 |
+| 向量数据库（ANN） | IVF-PQ 码本或 HNSW 多层图 | 粗桶剪枝加 ADC 查表、内联位图过滤 | Faiss、Milvus，RAG 语义向量检索 |
+| 追加合并键值（LSM） | 内存有序表加多层不可变 SSTable | 后台分层归并压缩、内存布隆过滤器 | RocksDB、TiKV，高吞吐状态存储 |
+| 分布式图计算系统 | CSR 平坦双数组加局部性重编号 | BSP 超步预合并、顶点切分 GAS | Pregel、PowerGraph、DGL，图推理 |
 
-五类数据底座确立后，第 8.3.2 节将踏入离线预训练语料入口，剖析十万亿词元级数据的清洗、去重与配比流水线。
+应用层结构化状态、高维向量索引与稀疏图拓扑的数据底座确立后，下一小节将转向十万亿词元级离线预训练语料的清洗、去重与配比流水线。

@@ -1,23 +1,15 @@
 # 认证、访问控制与隔离
 
-## 信任边界身份核验、最小权限隔离与信息流脉络
-
+## 口令加盐内存困难哈希与带宽屋顶线
 <!-- 大纲 身份认证与访问控制 -->
 
-![](fig/roadmap.svg){width=74%}
+![](fig/argon2_roofline.svg){width=54%}
 
-解析外部输入的模块随时可能发生内存破坏。安全架构须依次核验主体真实身份、消除环境权限滥用、将高危解析器关入多层沙箱并约束全局信息流向。
-
-## 加盐内存困难口令哈希与抗钓鱼通行密钥
-
-![](fig/auth_passkey.svg){width=74%}
-
-每户独立 128 位随机盐废除预计算彩虹表，Argon2id 工作内存借片外显存带宽压制 GPU 并行爆破；WebAuthn 将公钥签名绑定底层 TLS 源域名以根除实时网络钓鱼。
+每户独立随机盐废除预计算彩虹表，Argon2id 动态工作矩阵依靠大容量随机访存打满片外显存带宽上限，将单卡并行离线爆破吞吐压低逾三百万倍。
 
 ## 显存带宽约束下的口令离线破解速率核算
 
-$$R_{\text{eff}} = \min\!\left(R_{\text{compute}},\, \frac{B_{\text{HBM}}}{2 \times t \times M}\right)$$
-
+::: {.并排 left=58%}
 ```python
 def password_crack_roofline(
     compute_hashes_s: float, mem_bw_gib_s: float, mem_mib: float, passes: int, rw_factor: float = 2.0
@@ -30,16 +22,28 @@ def password_crack_roofline(
     return min(compute_hashes_s, bw_bound_hashes_s)
 ```
 
-在 `3200 GiB/s` 显存带宽下，每实例 `64 MiB` 工作内存扫描 4 轮消耗 `0.5 GiB` 读写流量，将单卡离线试探吞吐从每秒 200 亿次压低至 6400 次。
+$$R_{\text{eff}} = \min\!\left(R_{\text{compute}},\, \frac{B_{\text{HBM}}}{2 \times t \times M}\right)$$
 
-## 访问控制列表困惑的代理人为鉴与能力凭证
+在 3200 GiB/s 显存带宽下，每实例 64 MiB 工作内存扫描 4 轮消耗 0.5 GiB 读写流量，将单卡离线猜测吞吐从每秒 200 亿次压低至 6400 次。
+:::
 
-![](fig/acl_vs_capability.svg){width=74%}
+内存困难函数把攻击者的瓶颈从廉价堆叠的算术逻辑单元转移到昂贵的片外高带宽内存，大幅抬高口令库泄露后的暴力破解成本。
 
-按列附着于客体的访问控制列表（ACL）便于集中审计与撤权，却因环境权限易诱发困惑的代理人；按行持有于主体的能力凭证（Capability）强制显式持证调用。
+## 源域名硬件绑定与抗钓鱼通行密钥
 
-## 能力凭证显式句柄传递消除困惑的代理人
+![](fig/webauthn_origin.svg){width=54%}
 
+浏览器可信内核提取底层真实传输层安全源域名交由硬件安全芯片做非对称私钥签名，使经钓鱼中继站转发的认证断言在真实站点验签时确定性失败。
+
+## 访问控制列表对偶与困惑代理人漏洞
+
+![](fig/acl_cap_deputy.svg){width=54%}
+
+访问控制矩阵按列形成附着于客体的访问控制列表（ACL）并因环境权限诱发困惑代理人越权覆盖，按行形成能力凭证（Capability）将对象指代与权限合一。
+
+## 能力凭证显式句柄传递根治困惑代理人
+
+::: {.并排 left=58%}
 ```python
 def cap_compile_service(
     kernel_key: bytes, fs: dict[str, str], src_cap: Cap, out_cap: Cap, billing_cap: Cap
@@ -55,18 +59,27 @@ def cap_compile_service(
     return True
 ```
 
-服务废除按全局路径隐式鉴权，强制编译产物仅写入调用者显式传入且验签合法的 `out_cap` 句柄，确保私有计费句柄 `billing_cap` 绝不被越权挪用。
+服务废除按全局路径字符串隐式鉴权，强制输出产物仅写入调用者显式传入且消息认证码合法的 `out_cap` 句柄，确保私有计费句柄 `billing_cap` 绝不被挪用。
+:::
 
-## 特权分离架构与多层级纵深沙箱谱系
+在文件描述符、微内核端点与云对象预签名句柄中贯彻能力凭证传递，能够在接口契约层面彻底消除特权服务代人越权。
 
-<!-- 大纲 特权分离与沙箱 -->
+## 特权分离架构与最小可信监控核
+<!-- 大纲 特权分离与多层沙箱 -->
 
-![](fig/privsep_sandbox.svg){width=74%}
+![](fig/privsep_arch.svg){width=54%}
 
-OpenSSH 与多进程浏览器将复杂解析器剥离至 TCB 之外的受限沙箱，仅留极小特权监控核；进程内 SFI、系统调用过滤、容器与微虚拟机递进收缩宿主机攻击面。
+特权分离架构将复杂易损的外部字节流解析器剥离至无特权沙箱工作池，仅经窄类型化进程间通信管道向极小特权监控核请求受控原子服务。
 
-## 进程内软件故障隔离掩码寻址与系统调用过滤
+## 从进程内位掩码到微虚拟机的沙箱谱系
 
+![](fig/sandbox_spectrum.svg){width=54%}
+
+从进程内软件故障隔离（SFI）、内核系统调用过滤、容器命名空间到硬件虚拟化轻量微虚拟机，跨界上下文开销递增而共享宿主机内核攻击面逐级收缩。
+
+## 软件故障隔离位掩码寻址与系统调用白名单
+
+::: {.并排 left=58%}
 ```python
 def sfi_masked_store_u32(linear_mem: bytearray, guest_addr: int, value_u32: int) -> int:
     """通过位掩码将不可信插件访存偏移强制折叠进 2 的幂次线性沙箱内存，实现零分支越界隔离。"""
@@ -83,18 +96,25 @@ def seccomp_filter_syscall(allowlist: set[str], syscall_name: str) -> str:
     return "ALLOW" if syscall_name in allowlist else "KILL_PROCESS"
 ```
 
-WebAssembly 类 SFI 借按位与掩码将任意越界偏移折叠进自有线性内存并保持纳秒级调用开销；内核 `seccomp-bpf` 白名单则在系统调用入口拦截失陷进程。
+WebAssembly 类软件故障隔离借按位与掩码在纳秒级开销内将越界偏移折叠进自有线性内存，内核 `seccomp-bpf` 白名单则在系统调用入口当场终结失陷进程。
+:::
 
-## 强制访问控制对偶安全格与语言级信息流
-
+## 强制访问控制与保密完整性对偶安全格
 <!-- 大纲 强制访问控制与信息流 -->
 
-![](fig/mac_ifc_lattice.svg){width=74%}
+![](fig/mac_dual_lattice.svg){width=54%}
 
-强制访问控制超越属主自主裁量，Bell-LaPadula 保密格（不上读不下写）阻断木马降级泄密，对偶 Biba 完整性格（不下读不上写）阻断脏输入污染高完整核心。
+贝尔-拉帕杜拉保密格强制信息自低密流向高密以阻断木马降级泄密，对偶的比巴完整性格强制数据自高完整流向低完整以防不可信输入污染核心。
 
-## 追踪程序计数器安全标签阻断分支隐式信息流
+## 语言级信息流控制与隐式分支流视角
 
+![](fig/ifc_noninterference.svg){width=54%}
+
+静态安全类型系统同时追踪变量安全标签与条件分支程序计数器标签，拦截高密级条件块向公开变量赋常量的隐式侧漏以保证全局无干扰性。
+
+## 追踪程序计数器标签的静态信息流检查器
+
+::: {.并排 left=58%}
 ```python
 def ifc_check_program(stmts: list[tuple], var_labels: dict[str, int], pc_label: int = 0) -> bool:
     """静态安全类型信息流检查器，同时拦截高密级向低密级的显式赋值流与条件分支隐式信息流。"""
@@ -113,4 +133,5 @@ def ifc_check_program(stmts: list[tuple], var_labels: dict[str, int], pc_label: 
     return True
 ```
 
-进入高密级条件分支时程序计数器标签 `pc_label` 随之抬升，静态阻断向低密级变量赋常量的控制依赖隐式泄露，确保高密输入对低密输出满足无干扰性。
+进入高密级条件分支时程序计数器标签 `pc_label` 自动抬升，任何向低密级目标变量的赋值都会在编译期被确定性拒绝。
+:::

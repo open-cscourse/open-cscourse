@@ -1,22 +1,30 @@
 # 合成数据与后训练数据
 
-## 本节逻辑脉络与核心问题
+## 递归模型坍塌机理与真实锚点防线
+<!-- 大纲 合成机理与拒绝采样 -->
 
-<!-- 大纲 合成数据的原理与方法 -->
+![](fig/model_collapse_anchor.svg){width=64%}
 
-![](fig/roadmap.svg){width=63%}
+- 无外部验证闭环递归训练中，罕见模式以 $(1 - p_i)^N$ 概率漏采归零，叠加低温截断使第 10 代香农熵从 1.69 奈特坍缩至 0.03 奈特。
+- 引入 $k = 4$ 外部验证筛选并保持 $\alpha = 0.25$ 的真实人类锚点语料混配后，第 10 代长尾模式全数存续且总变差距离压制在 0.009。
 
-公开高质量人类语料逼近存量极限，复杂推理与价值对齐监督同样稀缺。本节依次剖析合成原理与崩溃防线、异构解耦合成系统及后训练三阶段数据工程。
+## 教材化知识重写与双轴受控指令演化
 
-## 三类合成范式、拒绝采样与多代模型崩溃防线
+![](fig/evol_instruct_axes.svg){width=64%}
 
-![](fig/collapse_vs_verified.svg){width=61%}
+- 教材化知识重写以结构化主题种子将碎片化网页重构为概念清晰、推导连贯且附带例题的高信息密度教学语料。
+- 指令演化从少量人工种子出发，沿增加约束深度的深度轴与跨学科迁移的广度轴受控变异，并经 ROUGE-L 去重淘汰退化指令。
 
-无验证闭环多代递归拟合会因有限抽样漏采与低温截断造成长尾灭绝即模型崩溃；引入外部确定性验证器执行 `pass@k` 拒绝采样并混配真实人类锚点可实现稳健增益。
+## 外部确定性验证器与多路拒绝采样
 
-## 无偏 pass@k 估计与验证锚点混配抑制分布坍塌
+![](fig/rejection_sampling_passk.svg){width=64%}
 
-::: {.并排 left=45%}
+- 执行引导合成依托生成难而验证易的非对称性，对难题高温并行采样 $k$ 路，借编译器单测或形式化证明器剔除全部 $V = 0$ 的幻觉轨迹。
+- 单次成功率 $p = 0.05$ 的长尾难题在扩展至 $k = 64$ 路采样时命中率跃升至 96.3%，将测试时搜索算力转化为下一轮微调参数能力。
+
+## 多采样通过率无偏估计与良率权衡
+
+::: {.并排 left=55%}
 ```python
 def estimate_pass_at_k(n: int, c: int, k: int) -> float:
     """基于 n 次独立采样命中 c 次正确解，计算 pass@k 的无偏估计值。"""
@@ -30,36 +38,22 @@ def estimate_pass_at_k(n: int, c: int, k: int) -> float:
     return 1.0 - prod
 ```
 
-```python
-        for _ in range(samples_per_gen):
-            if not use_verifier:
-                chosen = _sample_mode()
-            else:
-                # 外部验证器在 k 次候选中优先保留贴合真实长尾稀缺知识的有效轨迹
-                cands = [_sample_mode() for _ in range(k_candidates)]
-                chosen = min(cands, key=lambda m: counts[m] / max(true_probs[m], 1e-9))
-            counts[chosen] += 1.0
+直接将经验通过率 $\hat{p} = c / n$ 代入 $1 - (1 - \hat{p})^k$ 会产生有限样本偏差，无偏组合估计量 $1 - \binom{n-c}{k}/\binom{n}{k}$ 以连乘规避阶乘溢出。
 
-        synth_emp = [c / samples_per_gen for c in counts]
-        cur_probs = [
-            (1.0 - anchor_alpha) * ps + anchor_alpha * pt
-            for ps, pt in zip(synth_emp, true_probs)
-        ]
-```
+当采样路数 $k \gg 1/p$ 时新增解题比例边际递减，系统需按题目预估难度分层分配采样预算，并结合 PRM 拦截中间逻辑跳步。
 :::
 
-组合无偏估计量消除经验通过率代入造成的有限样本偏差；外部验证筛选配合最低配比 $\alpha$ 的真实人类锚点分布可守住长尾模式存续。
+## 前缀复用与异构解耦的合成系统架构
+<!-- 大纲 异构解耦合成数据系统 -->
 
-## 前缀复用批推理与生成验证异构解耦系统架构
+![](fig/disaggregated_synth_arch.svg){width=64%}
 
-<!-- 大纲 合成数据系统 -->
+- 离线批合成免受毫秒级延迟约束，按共享长提示聚簇分桶并零拷贝复用前缀键值缓存，将并发解码批大小推高至 $B \ge 256$ 以抬升算术强度。
+- 持久化异步消息队列切分 GPU 采样集群与千核级 CPU 沙箱池，沙箱借命名空间禁网、只读根、`cgroups` 配额与 `seccomp-bpf` 安全核验不可信代码。
 
-![](fig/synthesis_system_arch.svg){width=63%}
+## 前缀缓存与沙箱解耦的合格样本成本核算
 
-离线合成免受毫秒级延迟约束，利用共享前缀键值缓存与超大并发批解码推高计算强度，并借持久化消息队列将 GPU 采样集群与千核 CPU 隔离沙箱验证池解耦。
-
-## 前缀键值缓存与沙箱解耦的合格样本成本核算
-
+::: {.并排 left=55%}
 ```python
     total_cands = num_prompts * k_samples
     if use_prefix_cache:
@@ -75,42 +69,29 @@ def estimate_pass_at_k(n: int, c: int, k: int) -> float:
     effective_gpu_sec = pure_gpu_sec if decoupled_sandbox else (pure_gpu_sec + total_cpu_sec)
 ```
 
-前缀复用令数千词元共享上下文每题仅预填充一次，异步沙箱解耦消除慢速单测导致的 GPU 空转，大幅压低单条合格唯一样本成本 $(C_{\text{GPU}} + C_{\text{CPU}}) / (p_{\text{pass}} \cdot r_{\text{dedup}})$。
+单条合格唯一样本有效成本满足 $C_{\text{eff}} = (C_{\text{GPU}} + C_{\text{CPU}}) / (p_{\text{pass}} \cdot r_{\text{dedup}})$。
 
-## MinHash 多路哈希签名抑制句式近似克隆
+在 10,000 题每题 16 路采样的账本中，前缀复用加异步沙箱解耦将总处理词元从 $4.8 \times 10^8$ 降至 $1.8 \times 10^8$，单位合格成本从 0.00294 美元降至 0.00049 美元。
+:::
 
-```python
-def minhash_dedup_texts(
-    texts: list[str], jaccard_threshold: float = 0.75, ngram: int = 3, num_perm: int = 32
-) -> list[int]:
-    """利用 MinHash 近似 Jaccard 相似度剔除句式雷同的合成样本，返回保留下标列表。"""
-    kept_indices: list[int] = []
-    kept_sigs: list[tuple[int, ...]] = []
-    for idx, txt in enumerate(texts):
-        sig = minhash_signature(txt, ngram=ngram, num_perm=num_perm)
-        is_dup = any(
-            sum(1 for a, b in zip(sig, old_sig) if a == b) / num_perm >= jaccard_threshold
-            for old_sig in kept_sigs
-        )
-        if not is_dup:
-            kept_indices.append(idx)
-            kept_sigs.append(sig)
-    return kept_indices
-```
+## 双层多样性去重与语义簇饱和度回传
 
-多路 `MinHash` 签名快速剔除词面近似重复样本，结合下游稠密语义嵌入聚类限额与饱和簇回传降权，防止模型反复产出同质高频句式。
+![](fig/two_tier_dedup_feedback.svg){width=64%}
 
-## 后训练三阶段数据工程漏斗与全链路血缘治理
+- 一级词面去重利用多路 MinHash 签名与 LSH 分桶在线性时间内拦截词面近似克隆，二级语义去重借稠密嵌入近邻聚类限制高密簇留存配额。
+- 去重器将各语义簇实时饱和度回传给上游种子编排器，自动下调热门饱和主题权重并将采样算力导向稀疏长尾领域。
 
-<!-- 大纲 后训练数据工程 -->
+## 有监督微调损失掩码与成对偏好去偏
+<!-- 大纲 后训练数据与血缘治理 -->
 
-![](fig/posttrain_funnel_lineage.svg){width=63%}
+![](fig/preference_length_debias.svg){width=64%}
 
-后训练依次经 SFT 少而精指令与工具轨迹清洗、成对偏好一致性及长度配平对齐、RLVR 反黑客与最近发展区筛题，并由底层数据血缘账本统一溯源隔离。
+- 有监督微调对系统提示、用户提问与工具返回观察施加零权重掩码，仅对助手词元反传梯度，并按 LIMA 少而精准则校验多轮 JSON 工具轨迹。
+- 成对偏好对齐 $(x, y_w, y_l)$ 通过一致性门禁与宪法量表把控信度，并借长度分层配平与反事实纠偏样本消除冗长偏见及阿谀奉承偏见。
 
-## 偏好标注 Kappa 信度核验与 RLVR 最近发展区筛题
+## 偏好标注一致性核验与长度配平机制
 
-::: {.并排 left=46%}
+::: {.并排 left=55%}
 ```python
 def cohens_kappa(rater_a: list[int], rater_b: list[int]) -> float:
     """计算两名偏好标注员离散评判结果的 Cohen's Kappa 一致性系数。"""
@@ -127,6 +108,21 @@ def cohens_kappa(rater_a: list[int], rater_b: list[int]) -> float:
     return (p_obs - p_exp) / (1.0 - p_exp)
 ```
 
+Kappa 系数 $(p_o - p_e) / (1 - p_e)$ 扣除随机巧合一致期望，生产双盲抽检一般要求 $\kappa \ge 0.60$ 以清退低信度噪声批次。
+
+成对长度配平算子剔除单对长度悬殊的废话膨胀样本并令优劣均长持平，切断 DPO 训练中的字数统计捷径。
+:::
+
+## 可验证奖励题库筛选与数据血缘门禁
+
+![](fig/rlvr_zpd_provenance.svg){width=64%}
+
+- RLVR 题库预先剔除可随机猜中的选择题并为代码题配备受保护隐藏属性单测，阻断硬编码特判与绕过断言的奖励黑客漏洞。
+- 底层 DAG 数据血缘账本串联源 URI 许可证白名单、提示词 SHA-256 哈希与 13-gram 加向量双向评测去污门禁，支撑合规审计与坏例精准回滚。
+
+## 最近发展区难度窗口离线筛题实现
+
+::: {.并排 left=55%}
 ```python
     for prob in problems:
         if prob.get("is_multiple_choice", False):
@@ -143,18 +139,20 @@ def cohens_kappa(rater_a: list[int], rater_b: list[int]) -> float:
             enriched["reward_variance"] = reward_var
             curated.append(enriched)
 ```
+
+组内全对（$\hat{p} = 1.0$）与组内全错（$\hat{p} = 0.0$）题目的奖励方差 $\hat{p}(1-\hat{p})$ 均为零，在 GRPO 组归一化中无法产生有效策略梯度。
+
+在 50,000 题账本中仅保留 $\hat{p} \in [0.125, 0.875]$ 的 15,000 道最近发展区题目，单轮采样词元缩减 70%，有效采样算力利用率提升 3.33 倍。
 :::
 
-`Cohen's Kappa` 扣除随机巧合一致以把控偏好标注信度；RLVR 筛题剔除可猜中选择题并保留 $\hat{p} \in [p_{\min}, p_{\max}]$ 的非零梯度方差可学题目。
-
-## 合成范式与后训练三阶段数据治理谱系对照
+## 合成范式与后训练数据治理全景对照
 
 | 数据阶段或范式 | 核心数据形态 | 质量准入与验证机制 | 核心风险与系统防线 |
-|---|---|---|---|
-| 知识重写与指令演化 | 教材语料及深广度指令集 | 质量打分、`ROUGE-L` 去重 | 真实锚点配比 $\alpha$ 防模型崩溃 |
-| 外部验证器拒绝采样 | 多路采样留存验证通过链 | 编译器单测、符号与证明核验 | 前缀复用加 GPU 与 CPU 沙箱解耦 |
-| 有监督微调（SFT） | 多轮对话，仅助手词元算损失 | `LIMA` 复杂度分层、`JSON` 校验 | 均衡技能覆盖与精准安全拒答边界 |
-| 偏好对齐（DPO/RLAIF） | 成对优选与劣选 $(x, y_w, y_l)$ | `Kappa/Alpha` 信度、宪法量表 | 成对长度分层配平与反阿谀纠偏 |
-| 可验证奖励（RLVR） | 开放题加确定性核验器 $(x, V)$ | 离线试探筛最近发展区难度窗口 | 禁选择题、隔离单测防奖励黑客 |
+| --- | --- | --- | --- |
+| 知识重写与指令演化 | 结构化教材及深广度指令集 | 质量打分、ROUGE-L 去重 | 真实锚点配比 $\alpha$ 防模型坍塌 |
+| 外部验证器拒绝采样 | 多路采样留存验证通过链 | 编译器单测、符号与证明核验 | 前缀缓存复用加 GPU 与 CPU 沙箱解耦 |
+| 有监督微调（SFT） | 多轮对话，仅助手词元算损失 | LIMA 复杂度分层、JSON 校验 | 均衡技能覆盖与精准安全拒答边界 |
+| 偏好对齐（DPO / RLAIF） | 成对优选与劣选 $(x, y_w, y_l)$ | Kappa 信度门禁、宪法量表 | 成对长度分层配平与反阿谀纠偏 |
+| 可验证奖励（RLVR） | 开放题加确定性核验器 $(x, V)$ | 离线试探筛最近发展区窗口 | 禁选择题、隔离隐藏单测防奖励黑客 |
 
-依托不可变数据血缘清单完成许可证审计与评测去污后，第 8.3.4 节将剖析模型基准评测与线上质量监控体系。
+依托不可变 DAG 数据血缘清单完成许可证合规与评测集双向去污后，下一小节将展开模型基准评测与线上质量监控体系。
