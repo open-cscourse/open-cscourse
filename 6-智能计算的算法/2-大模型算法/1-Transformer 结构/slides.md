@@ -1,52 +1,28 @@
 # Transformer 结构
 
-## 本节逻辑脉络与核心问题
-
-<!-- 大纲 从循环网络到自注意力 -->
-
-![](fig/roadmap.svg){width=73%}
-
-循环网络受困于线性步进依赖与长程信息衰减。本节依次剖析缩放点积多头自注意力、现代残差块与三类架构、旋转位置编码外推以及分词与采样解码。
-
 ## 缩放点积自注意力与下三角因果掩码
 
-```python
-def scaled_dot_product_attention(Q, K, V, causal=False, scale=True):
-    """计算缩放点积注意力 Softmax(Q K^T / sqrt(d_k) + M) V，支持下三角因果掩码。"""
-    seq_q, d_k, seq_k, d_v = len(Q), len(Q[0]), len(K), len(V[0])
-    inv_s = (1.0 / math.sqrt(d_k)) if scale else 1.0
-    out = []
-    for i in range(seq_q):
-        scores = [-float("inf") if (causal and j > i)
-                  else sum(Q[i][c] * K[j][c] for c in range(d_k)) * inv_s for j in range(seq_k)]
-        row_max = max(scores)
-        exps = [0.0 if s == -float("inf") else math.exp(s - row_max) for s in scores]
-        probs = [e / sum(exps) for e in exps]
-        out.append([sum(probs[j] * V[j][c] for j in range(seq_k)) for c in range(d_v)])
-    return out
-```
+<!-- 大纲 自注意力与解码器块 -->
 
-高维原始点积方差随 $d_k$ 线性膨胀，乘以 $1 / \sqrt{d_k}$ 可恢复单位方差并阻止 Softmax 梯度饱和；上三角置 $-\infty$ 则杜绝自回归训练期的未来词元泄漏。
+![](fig/scaled_dot_attention.svg){width=64%}
 
-## 多头子空间并行与现代 Pre-Norm 解码器块
+自注意力以 $O(T^2)$ 成对矩阵乘换取 $O(1)$ 最短信号跳数与整句训练并发。除以 $\sqrt{d_k}$ 还原单位方差防梯度饱和，上三角置 $-\infty$ 阻断未来泄漏。
 
-<!-- 大纲 Transformer 块与三类架构 -->
+## 多头子空间并行投影与算力参数账本
 
-![](fig/mha_prenorm_block.svg){width=70%}
+![](fig/mha_subspace.svg){width=64%}
 
-多头机制在多个低维子空间同步捕获句法与指代关联；前置均方根归一化护航畅通残差恒等梯度主干，结合 SwiGLU 门控前馈将单层参数汇聚为 $12 d_{\text{model}}^2$。
+多头机制将隐藏层均分为 $h$ 个 $d_k = d_{\text{model}} / h$ 子空间，同步追踪句法与指代。四张方阵共占 $4 d_{\text{model}}^2$ 参数，总浮点乘加量与单头全维相等。
 
-## 均方根层归一化与 SwiGLU 门控前馈实现
+## 现代解码器块演进与单层参数构成
 
-::: {.并排 left=48%}
-```python
-def rmsnorm(vec, gamma, eps=1e-6):
-    """均方根层归一化 RMSNorm，省去均值中心化，仅按均方根缩放并乘可学习增益。"""
-    ms = sum(v * v for v in vec) / len(vec)
-    inv_rms = 1.0 / math.sqrt(ms + eps)
-    return [v * inv_rms * g for v, g in zip(vec, gamma)]
-```
+![](fig/modern_decoder_block.svg){width=64%}
 
+前置均方根归一化移入残差旁路入口，为百层网络维持含单位阵 $I$ 的恒等梯度主干。SwiGLU 取 $d_{\text{ff}} = \frac{8}{3} d_{\text{model}}$，使单层主体线性参数汇聚为 $12 d_{\text{model}}^2$。
+
+## 均方根层归一化与门控前馈实现
+
+::: {.并排 left=55%}
 ```python
 def swiglu_ffn(x_rows, W_gate, W_up, W_down):
     """门控前馈网络 SwiGLU，计算 (SiLU(X W_gate) * (X W_up)) W_down。"""
@@ -58,25 +34,62 @@ def swiglu_ffn(x_rows, W_gate, W_up, W_down):
         hidden.append([a * b for a, b in zip(silu_g, u_row)])
     return linear_map(hidden, W_down)
 ```
+
+```python
+def rmsnorm(vec, gamma, eps=1e-6):
+    """均方根层归一化 RMSNorm，省去均值中心化，仅按均方根缩放并乘可学习增益。"""
+    ms = sum(v * v for v in vec) / len(vec)
+    inv_rms = 1.0 / math.sqrt(ms + eps)
+    return [v * inv_rms * g for v, g in zip(vec, gamma)]
+```
 :::
 
-RMSNorm 省去减均值归约以降低访存同步开销；SwiGLU 取扩展宽度 $d_{\text{ff}} = \frac{8}{3} d_{\text{model}}$，通过双路乘性门控提升非线性表达力。
+RMSNorm 省去减均值归约与偏置项，将归一化核函数提速 10% 至 30%。SwiGLU 借 SiLU 软门控动态调制特征通道，显著降低预训练损失。
 
-## 编码器与解码器三类宏观架构对比
+## 单层参数账本核算与高维饱和定量对比
 
-![](fig/three_architectures.svg){width=73%}
+::: {.并排 left=55%}
+```python
+def decoder_layer_param_count(d_model, d_ff=None):
+    """统计标准多头自注意力与三矩阵 SwiGLU 解码器单层参数量（默认 d_ff = 8/3 d_model）。"""
+    if d_ff is None:
+        d_ff = (8 * d_model) // 3
+    attn_params = 4 * d_model * d_model
+    ffn_params = 3 * d_model * d_ff
+    norm_params = 2 * d_model
+    return {"attn": attn_params, "ffn": ffn_params, "norm": norm_params,
+            "linear_total": attn_params + ffn_params}
+```
 
-仅编码器靠双向掩码填空提取全局表征，编码器加解码器双塔以交叉注意力衔接条件转换，仅解码器凭借 100% 词元监督密度与单一因果骨干统一生成与上下文学习。
+| 缩放配置（$d_k = 256$） | 峰值概率 $p_{\max}$ | 梯度系数 $p_{\max}(1-p_{\max})$ |
+| --- | --- | --- |
+| 未缩放 `scale=False` | $> 0.99999$ | $6.14 \times 10^{-6}$ |
+| 除以 $\sqrt{d_k}$ `scale=True` | 温和分布 | $0.205$ |
+:::
 
-## 旋转位置编码与长上下文分频波长扩展
+在 $d_k = 256$ 下引入 $1/\sqrt{d_k}$ 缩放可将有效梯度系数提升三万倍以上。单层注意力占 $4 d_{\text{model}}^2$，SwiGLU 前馈层占 $8 d_{\text{model}}^2$。
 
-<!-- 大纲 位置编码与上下文扩展 -->
+## 编码器与解码器三类形态谱系对比
 
-![](fig/rope_extrapolation.svg){width=72%}
+<!-- 大纲 三类形态与旋转位置编码 -->
 
-纯自注意力具有置换等变性；RoPE 以复平面正交旋转令点积仅取决于相对距离 $m - n$，NTK-aware 与 YaRN 则保持高频局部步长并拉伸低频长波长以突破训练窗口。
+![](fig/arch_spectrum.svg){width=64%}
 
-## 二维复平面旋转与 NTK 动态基底换算
+仅编码器凭双向掩码与 15% 掩码填空提取表征，双塔架构靠交叉注意力衔接条件转换。仅解码器以 100% 词元自回归监督与单一因果骨干统一生成与上下文学习。
+
+## 旋转位置编码与相对距离内积不变性
+
+![](fig/rope_rotation.svg){width=64%}
+
+纯自注意力具有置换等变性，旋转位置编码对奇偶坐标配对施加复平面正交旋转。利用 $R_m^\top R_n = R_{n-m}$ 使点积严格仅依赖相对距离 $m - n$ 且兼容缓存追加。
+
+## 长上下文高低频波长缩放与窗口外推
+
+![](fig/rope_extrapolation.svg){width=64%}
+
+越过预训练长度 $L_0$ 直接外推会令低频相位越界，线性内插 $m / s$ 则将高频步长挤压 $s$ 倍。NTK-aware 与 YaRN 保持高频原步长并拉伸低频周期配温度修正。
+
+## 复平面配对旋转与动态基底换算实现
 
 ::: {.并排 left=55%}
 ```python
@@ -108,33 +121,35 @@ def perplexity_from_logprobs(log_probs):
 ```
 :::
 
-奇偶配对旋转严格满足 $\langle R_m q, R_n k \rangle = \langle R_{m-n} q, k \rangle$ 且模长守恒；放大基底 $B' = B \cdot s^{d_k/(d_k-2)}$ 可规避线性内插的高频挤压。
+奇偶配对旋转仅需四次逐元素乘加且保持向量模长守恒。放大基底至 $B \cdot s^{d_k/(d_k-2)}$ 可保留高频步长并平滑拉伸低频波长。
 
-## 子词分词、自回归建模与采样解码闭环
+## 字节级子词合并与自回归采样解码闭环
 
-<!-- 大纲 分词、语言建模与解码 -->
+<!-- 大纲 子词分词与采样解码 -->
 
-![](fig/bpe_sampling_pipeline.svg){width=73%}
+![](fig/bpe_sampling.svg){width=64%}
 
-字节级 BPE 从 256 个基础字节出发迭代合并高频相邻对以平衡压缩率与词表规模；自回归训练最小化下一词元交叉熵，推理解码串联温度缩放与核采样。
+字节级 BPE 从 256 个基础字节迭代合并高频相邻对，消除未知符并平衡序列长度与首尾嵌入参数。解码端串联温度缩放与 Top-$p$ 核截断以动态裁除长尾噪声。
 
-## BPE 子词编码与核采样截断策略
+## 困惑度计算与核采样截断重归一化实现
 
+::: {.并排 left=55%}
 ```python
-def bpe_encode_word(word, merges):
-    """按已学得的 BPE 合并规则顺序将单个词切分为子词序列。"""
-    syms = list(word) + ["</w>"]
-    for a, b in merges:
-        merged, i = [], 0
-        while i < len(syms):
-            if i < len(syms) - 1 and syms[i] == a and syms[i + 1] == b:
-                merged.append(a + b)
-                i += 2
-            else:
-                merged.append(syms[i])
-                i += 1
-        syms = merged
-    return syms
+    kept, cum = [], 0.0
+    for idx, prob in ranked:
+        kept.append((idx, prob))
+        cum += prob
+        if cum >= top_p:
+            break
+    renorm_sum = sum(p for _, p in kept)
+    dist = {idx: p / renorm_sum for idx, p in kept}
 ```
 
-编码阶段严格依照词表训练记录的合并优先级顺序折叠相邻符号；推理期 Top-$p$ 核采样按降序累加概率至阈值 $p$ 截除长尾低概率噪声，兼顾准确性与多样性。
+```python
+def bpe_decode_tokens(tokens):
+    """将带词尾标记 </w> 的 BPE 子词序列无损拼接还原为原始文本。"""
+    return "".join(tokens).replace("</w>", " ").strip()
+```
+:::
+
+核采样按概率降序累加至阈值 `top_p` 后立即截断并重归一化，随上下文确定性动态伸缩候选池。因果掩码与逐词独立 RoPE 令历史键值恒定不变，支撑增量键值缓存复用。

@@ -1,63 +1,24 @@
-// 6.2.1 旋转位置编码 RoPE 复平面相对角度旋转机理与长上下文分频外推对比图。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
 
-  // 左面板 (0 .. 6.45): RoPE 二维子空间旋转与相对夹角不变性
-  rect((0, 0), (6.45, 6.35), radius: 0.12, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(40%))
-  content((3.22, 6.00), anchor: "center", [*（a）RoPE 复平面旋转与相对距离内积*])
+  line((4.6, 6.35), (11.1, 6.35), stroke: 1.2pt + accent)
+  content((7.85, 6.72), anchor: "center", tiny(text(fill: accent)[预训练窗口 $[0, L_0]$]))
+  line((11.1, 6.35), (17.4, 6.35), stroke: (paint: bad, thickness: 1.2pt, dash: "dashed"))
+  content((14.25, 6.72), anchor: "center", tiny(text(fill: bad)[外推窗口 $(L_0, s L_0]$]))
+  line((11.1, 0.3), (11.1, 6.55), stroke: (paint: ink.lighten(45%), thickness: 0.7pt, dash: "dotted"))
 
-  let cx = 2.60
-  let cy = 3.38
-  let R = 1.55
-  line((cx - 1.85, cy), (cx + 1.95, cy), stroke: 0.6pt + ink.lighten(45%), mark: arrow(ink.lighten(45%)))
-  line((cx, cy - 1.70), (cx, cy + 1.85), stroke: 0.6pt + ink.lighten(45%), mark: arrow(ink.lighten(45%)))
-  content((cx + 2.05, cy), anchor: "west", tiny[实部])
-  content((cx, cy + 1.95), anchor: "south", tiny[虚部])
-  circle((cx, cy), radius: R, stroke: (paint: ink.lighten(55%), thickness: 0.6pt, dash: "dashed"))
+  box_node(draw, (0.2, 4.35), (4.2, 5.75), small[直接位置外推 \ $m in [0, s L_0]$], warn: true)
+  box_node(draw, (4.6, 4.35), (10.9, 5.75), tiny[高低频相位均在已训练弧段], bg: white)
+  box_node(draw, (11.3, 4.35), (17.5, 5.75), tiny[低频长波长转入陌生相位 \ 注意力失衡致困惑度激增], warn: true)
 
-  let ang_n = 18deg
-  let ang_m = 74deg
-  let kx = cx + R * calc.cos(ang_n)
-  let ky = cy + R * calc.sin(ang_n)
-  let qx = cx + R * calc.cos(ang_m)
-  let qy = cy + R * calc.sin(ang_m)
+  box_node(draw, (0.2, 2.35), (4.2, 3.75), small[线性位置内插 \ $m' = m slash s$], bg: white)
+  box_node(draw, (4.6, 2.35), (10.9, 3.75), tiny[全频段拉回 $[0, L_0]$ 安全区 \ 高频步长挤压 $s$ 倍致局部变钝], warn: true)
+  line((16.8, 3.05), (11.3, 3.05), stroke: 0.85pt + ink, mark: arrow(ink))
+  content((14.3, 3.42), anchor: "center", tiny[位置整体压缩 $1 slash s$])
 
-  line((cx, cy), (kx, ky), stroke: 1.1pt + accent, mark: arrow(accent))
-  content((kx + 0.08, ky + 0.04), anchor: "west", tiny(text(fill: accent)[*$R_n k$*（旋 $n theta_i$）]))
-
-  line((cx, cy), (qx, qy), stroke: 1.1pt + warn, mark: arrow(warn))
-  content((qx + 0.06, qy + 0.10), anchor: "south-west", tiny(text(fill: warn)[*$R_m q$*（旋 $m theta_i$）]))
-
-  arc((cx + 0.78 * calc.cos(ang_n), cy + 0.78 * calc.sin(ang_n)),
-    start: ang_n, stop: ang_m, radius: 0.78, stroke: 0.85pt + ok_col)
-  content((cx + 0.86, cy + 0.82), anchor: "west", tiny(text(fill: ok_col)[$(m - n) theta_i$]))
-
-  unit(draw, (0.25, 0.22), (6.20, 1.48),
-    tiny[正交旋转保持向量模长严格不变 \ 点积 $chevron.l R_m q, R_n k chevron.r$ 等价于 $chevron.l R_(m-n) q, k chevron.r$ \ 多组几何频率 $theta_i$ 叠加呈现远程平缓衰减],
-    bg: white)
-
-  // 右面板 (6.75 .. 13.92): 突破预训练窗口 L_0 时的三种上下文长度扩展策略
-  rect((6.75, 0), (13.92, 6.35), radius: 0.12, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(40%))
-  content((10.33, 6.00), anchor: "center", [*（b）突破预训练长度 $L_0$ 的三种扩展机制*])
-
-  unit(draw, (7.02, 4.35), (13.65, 5.58),
-    align(center)[*直接位置外推（索引越过 $L_0$ 至 $s L_0$）*\
-      #tiny[低频子空间出现训练期未见的越界相位角 \ 注意力分布剧烈发散导致生成困惑度飙升]],
-    bg: warn.lighten(93%), c: warn)
-
-  line((10.33, 4.35), (10.33, 4.00), stroke: 0.75pt + ink, mark: arrow(ink))
-
-  unit(draw, (7.02, 2.52), (13.65, 3.98),
-    align(center)[*线性位置内插 PI（索引整体压缩为 $m slash s$）*\
-      #tiny[所有相位角均拉回已训练安全区间 $[0, L_0]$ \ 相邻词元高频相位差缩小 $s$ 倍致局部语序变钝]],
-    bg: white)
-
-  line((10.33, 2.52), (10.33, 2.16), stroke: 0.75pt + accent, mark: arrow(accent))
-
-  unit(draw, (7.02, 0.22), (13.65, 2.14),
-    align(center)[*NTK-aware 与 YaRN 分频波长缩放*\
-      #tiny[高频短波长维度保持原频率守护局部语序分辨力 \ 低频长波长维度增大旋转基底以拉伸周期波长 \ 配合注意力温度修正兼顾超长跨度与局部精度]],
-    new: true, w: 0.9pt)
+  box_node(draw, (0.2, 0.35), (4.2, 1.80), small[NTK / YaRN \ $B' = B s^(d_k / (d_k - 2))$], hi: true)
+  box_node(draw, (4.6, 0.35), (10.9, 1.80), tiny[高频短波长保原步长 $theta_i$ \ 守护邻近字词分辨精度], ok: true)
+  box_node(draw, (11.3, 0.35), (17.5, 1.80), tiny[低频拉伸波长入安全区 \ 配注意力温度修正防熵增], hi: true)
 })
