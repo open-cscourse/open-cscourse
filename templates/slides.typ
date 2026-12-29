@@ -57,6 +57,7 @@
         text(fill: color, size: size, weight: weight, lab),
         text(fill: color, size: size, num))
     }
+    let dense = meta.subs.len() > 10
     let rows = ()
     for (n, name) in meta.subs {
       let k = meta.present.position(p => p == n)
@@ -64,17 +65,17 @@
       let cur = k != none and k == idx
       let label = if meta.at("lab", default: none) != none [#name] else [#pre.#n　#name]
       rows.push(entry(label, loc, if cur { accent } else { ink },
-        0.8em, if cur { "bold" } else { "regular" }))
+        if dense { 0.66em } else { 0.8em }, if cur { "bold" } else { "regular" }))
       if cur and items.len() > 0 {
-        // 大纲条目多于 8 条时分两栏排
-        let cells = items.map(((t, l)) => entry(t, l, accent.darken(10%), 0.62em, "regular"))
-        let cols = if cells.len() > 8 { 2 } else { 1 }
+        // 大纲条目多于 8 条（或小节超过 10 个且大纲多于 2 条）时分两栏排
+        let cells = items.map(((t, l)) => entry(t, l, accent.darken(10%), if dense { 0.56em } else { 0.62em }, "regular"))
+        let cols = if cells.len() > (if dense { 2 } else { 8 }) { 2 } else { 1 }
         let per = calc.ceil(cells.len() / cols)
-        let columns = range(cols).map(c => stack(spacing: 0.32em, ..cells.slice(c * per, calc.min(cells.len(), (c + 1) * per))))
+        let columns = range(cols).map(c => stack(spacing: if dense { 0.22em } else { 0.32em }, ..cells.slice(c * per, calc.min(cells.len(), (c + 1) * per))))
         rows.push(pad(left: 2.2em, grid(columns: (1fr,) * cols, column-gutter: 2em, ..columns)))
       }
     }
-    let content = stack(spacing: 0.42em, ..rows)
+    let content = stack(spacing: if dense { 0.25em } else { 0.42em }, ..rows)
     layout(size => {
       let h = measure(content, width: size.width).height
       if h > size.height and not meta.strict {
