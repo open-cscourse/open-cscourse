@@ -3,7 +3,4 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 R=$(git rev-parse --show-toplevel)
-T="typst compile --root $R --font-path $R/.fonts"
-for f in stride guard; do $T $f.typ $f.svg; done
-for s in 0 1 2; do $T --input stage=$s core.typ core-$s.svg; done
-for s in 0 1; do $T --input stage=$s autodiff.typ autodiff-$s.svg; done
+for s in 0 1 2 3 4 5 6; do typst compile --root "$R" --font-path "$R/.fonts" --input stage=$s frame.typ frame-$s.svg; done

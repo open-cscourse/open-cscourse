@@ -3,7 +3,4 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 R=$(git rev-parse --show-toplevel)
-T="typst compile --root $R --font-path $R/.fonts"
-for f in funnel fusion-mem schedule-hw boundary; do
-  $T "$f.typ" "$f.svg"
-done
+for s in 0 1 2 3 4 5 6; do typst compile --root "$R" --font-path "$R/.fonts" --input stage=$s comp.typ comp-$s.svg; done
