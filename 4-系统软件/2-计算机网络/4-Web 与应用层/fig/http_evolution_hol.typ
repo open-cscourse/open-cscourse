@@ -1,70 +1,47 @@
-// 4.2.4 HTTP 四代演进与跨层队头阻塞（HoL Blocking）消解机制对比图。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  let W = 14.18
 
-  // 第一栏 HTTP/1.0 与 HTTP/1.1 应用层队头阻塞 (0 .. 4.46)
-  rect((0, 0.10), (4.46, 5.95), radius: 0.12, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(40%))
-  content((2.23, 5.66), anchor: "center", [*HTTP/1.x 串行阻塞*])
+  rect((0.0, 4.5), (17.0, 6.45), radius: 0.12, fill: panel, stroke: 0.75pt + bad.lighten(30%))
+  boxnode(draw, (0.3, 4.72), (4.3, 6.23),
+    [HTTP/1.1 持久连接\ 应用层队头阻塞],
+    fillc: bad.lighten(92%), strokec: bad)
+  boxnode(draw, (4.7, 4.82), (11.1, 6.13),
+    small[流 0 大响应独占连接串行回传],
+    fillc: bad.lighten(85%), strokec: bad)
+  boxnode(draw, (11.3, 4.82), (13.9, 6.13),
+    small[流 1 排队],
+    fillc: white, strokec: bad)
+  boxnode(draw, (14.1, 4.82), (16.7, 6.13),
+    small[流 2 排队],
+    fillc: white, strokec: bad)
 
-  unit(draw, (0.20, 4.30), (4.26, 5.32),
-    tiny[*HTTP/1.0 短连接*\ 每取一件资源重走三次握手\ 频繁耗费建连往返与慢启动],
-    bg: white, c: ink)
+  rect((0.0, 2.25), (17.0, 4.2), radius: 0.12, fill: panel, stroke: 0.75pt + accent.lighten(30%))
+  boxnode(draw, (0.3, 2.47), (4.3, 3.98),
+    [HTTP/2 二进制分帧\ 传输层队头阻塞],
+    fillc: accent.lighten(90%), strokec: accent)
+  boxnode(draw, (4.7, 2.57), (7.5, 3.88),
+    small[流 0 帧丢包],
+    fillc: bad.lighten(86%), strokec: bad)
+  boxnode(draw, (7.7, 2.57), (10.6, 3.88),
+    small[流 1 被扣留],
+    fillc: white, strokec: bad)
+  boxnode(draw, (10.8, 2.57), (13.7, 3.88),
+    small[流 2 被扣留],
+    fillc: white, strokec: bad)
+  boxnode(draw, (13.9, 2.57), (16.7, 3.88),
+    small[全流等重传],
+    fillc: bad.lighten(92%), strokec: bad)
 
-  unit(draw, (0.20, 1.92), (4.26, 4.10),
-    tiny[*HTTP/1.1 持久连接*\ 复用单条 TCP 传多笔请求\ 纯文本无流号须严格按序响应\ *慢响应大文件堵死后续请求*],
-    bg: warn.lighten(90%), c: warn)
-
-  // 串行队列示意条
-  unit(draw, (0.22, 1.12), (2.28, 1.72), tiny[响应 1 耗时漫长], bg: warn.lighten(82%), c: warn)
-  unit(draw, (2.32, 1.12), (3.26, 1.72), tiny[等 2], bg: white, c: warn)
-  unit(draw, (3.30, 1.12), (4.24, 1.72), tiny[等 3], bg: white, c: warn)
-
-  content((2.23, 0.58), anchor: "center",
-    tiny(text(fill: warn)[*应用层队头阻塞*\ 浏览器被迫开 6 条连接缓解]))
-
-  // 第二栏 HTTP/2 二进制分帧与 TCP 传输层队头阻塞 (4.68 .. 9.30)
-  rect((4.68, 0.10), (9.30, 5.95), radius: 0.12, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(40%))
-  content((6.99, 5.66), anchor: "center", [*HTTP/2 帧复用与 TCP 阻塞*])
-
-  unit(draw, (4.88, 4.12), (9.10, 5.32),
-    tiny[*二进制分帧与 HPACK 压缩*\ 单连接内交错复用多条 `Stream`\ 消除应用层串行等待与首部冗余],
-    new: true)
-
-  // 单条 TCP 管道内的帧与丢包冻结
-  content((6.99, 3.84), anchor: "center", tiny[共享单一内核 TCP 字节流管道])
-  unit(draw, (4.88, 3.04), (5.88, 3.64), tiny[流 1 丢], bg: warn.lighten(82%), c: warn)
-  unit(draw, (5.94, 3.04), (6.94, 3.64), tiny[流 2 达], new: true)
-  unit(draw, (7.00, 3.04), (8.00, 3.64), tiny[流 3 达], bg: purple.lighten(90%), c: purple)
-  unit(draw, (8.06, 3.04), (9.10, 3.64), tiny[流 2 达], new: true)
-
-  unit(draw, (4.88, 1.12), (9.10, 2.82),
-    tiny[*内核按序交付引发跨流冻结*\ 内核 TCP 不识上层独立流边界\ 流 1 单个报文段丢失等待重传期\ 流 2 与流 3 已达字节全被扣留],
-    bg: warn.lighten(92%), c: warn)
-
-  content((6.99, 0.58), anchor: "center",
-    tiny(text(fill: warn)[*传输层队头阻塞*\ 弱网丢包下吞吐显著退化]))
-
-  // 第三栏 HTTP/3 与用户态 QUIC 流间丢包隔离 (9.52 .. 14.18)
-  rect((9.52, 0.10), (W, 5.95), radius: 0.12, fill: grey.lighten(55%), stroke: 0.75pt + ink.lighten(40%))
-  content((11.85, 5.66), anchor: "center", [*HTTP/3 与 QUIC 独立流*])
-
-  unit(draw, (9.72, 4.12), (13.98, 5.32),
-    tiny[*UDP 之上融合 TLS 1.3 握手*\ 传输协商与密钥交换一步完成\ 首连仅 `1-RTT`，会话恢复 `0-RTT`],
-    bg: okcol.lighten(90%), c: okcol)
-
-  // 三条各自独立的流缓冲区
-  content((11.85, 3.84), anchor: "center", tiny[用户态按流独立维护重传与按序缓冲])
-  unit(draw, (9.72, 3.16), (13.98, 3.64), tiny[流 1 丢包 $->$ 仅流 1 等待重传补齐], bg: warn.lighten(90%), c: warn)
-  unit(draw, (9.72, 2.58), (13.98, 3.06), tiny[流 2 完好 $->$ 即刻向上层交付渲染], bg: okcol.lighten(88%), c: okcol)
-  unit(draw, (9.72, 2.00), (13.98, 2.48), tiny[流 3 完好 $->$ 即刻向上层交付渲染], bg: okcol.lighten(88%), c: okcol)
-
-  unit(draw, (9.72, 1.02), (13.98, 1.84),
-    tiny[*Connection ID 连接迁移*\ 脱离五元组绑定，切网免重握手],
-    bg: purple.lighten(92%), c: purple)
-
-  content((11.85, 0.58), anchor: "center",
-    tiny(text(fill: okcol)[*根除传输层队头阻塞*\ 移动弱网与切网保持低尾延迟]))
+  rect((0.0, 0.0), (17.0, 1.95), radius: 0.12, fill: panel, stroke: 0.75pt + okcol.lighten(30%))
+  boxnode(draw, (0.3, 0.22), (4.3, 1.73),
+    [HTTP/3 基于 QUIC\ 按流独立隔离丢包],
+    fillc: okcol.lighten(90%), strokec: okcol, sw: 0.9pt)
+  boxnode(draw, (4.7, 1.03), (16.7, 1.76),
+    small[流 0 丢包：仅流 0 独立等待重传补齐],
+    fillc: bad.lighten(92%), strokec: bad)
+  boxnode(draw, (4.7, 0.19), (16.7, 0.92),
+    small[流 1 与流 2 完好到达：绕过流 0 即刻向上层交付],
+    fillc: okcol.lighten(88%), strokec: okcol)
 })

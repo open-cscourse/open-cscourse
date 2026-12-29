@@ -1,24 +1,16 @@
 # Web 与应用层
 
-## 本节逻辑脉络与核心问题
+## 分层域名系统三级授权与生存时间缓存
+<!-- 大纲 分层域名寻址与多路并发演进 -->
 
-<!-- 大纲 DNS 分层寻址与多级缓存 -->
+![](fig/dns_hierarchy_cache.svg){width=64%}
 
-![](fig/roadmap.svg){width=74%}
+客户端递归查询与本地解析器迭代查询协同遍历根、顶级域与权威三级树。CNAME 解耦业务名与节点地址，多级 TTL 缓存将常规寻址压入毫秒级。
 
-应用层在底层传输通道之上解决全球名字寻址、多路并发报文交互、服务端极速数据交付与边缘缓存分发四大核心系统问题。
+## 域名授权缓存截断与 CNAME 追踪实现
 
-## DNS 三级树状授权、别名间接层与 TTL 缓存
-
-![](fig/dns_hierarchy_cache.svg){width=66%}
-
-客户端递归查询与本地解析器迭代查询协同遍历根、顶级域与权威三级树；`CNAME` 解耦业务名与节点 IP，多级 `TTL` 缓存将寻址压入毫秒级。
-
-## 分层 DNS 授权缓存截断与 CNAME 追踪实现
-
-::: {.并排 left=52%}
+::: {.并排 left=55%}
 ```python
-            auth_ns = self._get_cached((domain, "NS"), now_s)
             if auth_ns is None:
                 tld_ns = self._get_cached((tld, "NS"), now_s)
                 if tld_ns is None:
@@ -31,7 +23,6 @@
 ```
 
 ```python
-            queries += 1
             zone = self.zones[auth_ns]
             if (target, "A") in zone:
                 ip, ttl = zone[(target, "A")]
@@ -45,22 +36,18 @@
 ```
 :::
 
-长保鲜期 `NS` 授权缓存使常规查询直接跳过根与顶级域，同时在修改记录时引入剩余 `TTL` 传播窗口。
+长保鲜期 NS 委派缓存使冷启动的 6 次外网查询在末端刷新时降至 1 次。重大机房割接前需预先调低 TTL，收敛新旧地址并存窗口。
 
-## HTTP 四代协议演进与跨层队头阻塞消解
+## HTTP 演进与跨层队头阻塞消解机制
 
-<!-- 大纲 HTTP 演进与队头阻塞消解 -->
+![](fig/http_evolution_hol.svg){width=64%}
 
-![](fig/http_evolution_hol.svg){width=66%}
+HTTP/2 借二进制分帧交错复用多条流，消除了 HTTP/1.1 应用层串行阻塞。HTTP/3 在 UDP 上运行用户态 QUIC，按流独立重传以根除 TCP 跨流冻结。
 
-`HTTP/2` 二进制分帧消除了 `HTTP/1.1` 应用层串行阻塞，却受制于单 TCP 丢包跨流冻结；`HTTP/3` 基于 UDP 用户态 QUIC 彻底隔离每条流。
+## HTTP/2 传输层阻塞对比 HTTP/3 流隔离
 
-## HTTP/2 传输层阻塞对比 HTTP/3 QUIC 流隔离
-
-::: {.并排 left=50%}
+::: {.并排 left=55%}
 ```python
-    h2_done = {}
-    h2_base = 2.5 * rtt_ms
     tcp_hol_freeze_until = 0.0
     for idx, (sid, is_last) in enumerate(frames):
         wire_arrival = h2_base + (idx + 1) * tx_ms + 0.5 * rtt_ms
@@ -72,8 +59,6 @@
 ```
 
 ```python
-    h3_done = {}
-    h3_base = 1.5 * rtt_ms
     stream_freeze = {sid: 0.0 for sid in range(len(stream_chunks))}
     for idx, (sid, is_last) in enumerate(frames):
         wire_arrival = h3_base + (idx + 1) * tx_ms + 0.5 * rtt_ms
@@ -85,22 +70,37 @@
 ```
 :::
 
-首包属大流丢失时，`HTTP/2` 无辜短流被连带冻结推迟 `+38.0 ms`，而 `HTTP/3` 短流延迟惩罚为 `+0.0 ms`。
+大流首包丢失时，HTTP/2 无辜短流被内核 TCP 连带扣留推迟 38.0 ms。相同条件下 HTTP/3 完好短流按时向上交付，跨流延迟惩罚为 0.0 ms。
 
-## Web 服务器 sendfile 零拷贝与实时流式架构
+## TLS 1.3 单往返握手与 QUIC 防中间盒僵化
+<!-- 大纲 加密握手融合与服务端实时交付 -->
 
-<!-- 大纲 Web 零拷贝与流式推送架构 -->
+![](fig/tls13_handshake_quic.svg){width=64%}
 
-![](fig/server_zerocopy_sse.svg){width=66%}
+TLS 1.3 首包携带 ECDHE 公钥并经证书链验签导出密钥，达成 1-RTT 握手。QUIC 借 UDP 外壳穿透防火墙并全面加密控制头，阻断中间盒协议僵化。
 
-静态服务借内核页缓存配合 `sendfile` 与网卡分散聚集 DMA 免除用户态往返拷贝；动态服务依托常驻进程协程池与 SSE 支撑实时流式推送。
+## REST 文本接口与 gRPC 二进制远程调用
 
-## 服务端发送事件 SSE 编码与跨块流式解析
+![](fig/rest_vs_grpc.svg){width=64%}
 
-::: {.并排 left=46%}
+REST 采用自描述 JSON 文本编码，免预编译且契合浏览器与开放公网接口。gRPC 基于 HTTP/2 与 Protobuf 二进制强模式编码，支撑微服务高速调用。
+
+## 静态文件服务 sendfile 内核零拷贝通路
+
+![](fig/server_zerocopy.svg){width=64%}
+
+传统 `read` 加 `write` 触发 4 次特权级切换与 2 次冗余处理器内存拷贝。`sendfile` 配合网卡分散聚集 DMA 直读内核页缓存，实现 0 次处理器拷贝。
+
+## WebSocket 全双工帧与大模型 SSE 流式推送
+
+![](fig/websocket_vs_sse.svg){width=64%}
+
+WebSocket 经 101 握手升级为双向轻量帧通道，适用于协同编辑与实时对战。服务端发送事件 SSE 基于原生 HTTP 长响应，成为大模型逐词元输出标准。
+
+## 服务端发送事件编码与跨字节块增量解析
+
+::: {.并排 left=55%}
 ```python
-def format_sse_event(data_str, event="token", event_id=None):
-    """将服务端增量事件编码为标准 text/event-stream 双换行分块字节串。"""
     lines = []
     if event_id is not None:
         lines.append(f"id: {event_id}")
@@ -123,24 +123,23 @@ def format_sse_event(data_str, event="token", event_id=None):
 ```
 :::
 
-基于原生 HTTP 的 `text/event-stream` 双换行分块推送已成为大语言模型在线服务逐词元流式输出的工业标准。
+客户端须在字节缓冲中找齐 `b"\n\n"` 后再解码，防止跨块劈开多字节 UTF-8。结合异步 ASGI 协程池与网关免缓冲转发，单机可维持数万条实时词元流。
 
-## 反向代理、边缘 CDN 条件缓存与协议僵化
+## 全球边缘 CDN 条件缓存与回源收敛架构
+<!-- 大纲 边缘内容分发缓存与工程选型 -->
 
-<!-- 大纲 边缘 CDN 与中间盒协议僵化 -->
+![](fig/cdn_edge_cache.svg){width=64%}
 
-![](fig/cdn_proxy_ossification.svg){width=66%}
+任播与智能 DNS 引导终端就近接入边缘节点，保鲜期内命中实现零回源流量。期满后借 `ETag` 与 304 零载荷续期，配合回源收敛保护源站带宽与连接池。
 
-反向代理统管入口卸载与路由，边缘 CDN 结合 `max-age` 与 `ETag` `304` 校验削减回源带宽；QUIC 借 UDP 外壳与全加密突破中间盒僵化。
+## 应用层核心协议机制与工程选型对照
 
-## Web 与应用层核心机制及工程权衡对照
-
-| 核心维度 | 关键协议与系统机制 | 架构权衡与工程实践法则 |
+| 技术维度 | 核心协议机制 | 工程选型准则 |
 |---|---|---|
-| 分层域名寻址 | 三级树授权、递归加迭代、`CNAME` | 长 `TTL` 压低寻址延迟，机房割接前调低 `TTL` 缩窗口 |
-| HTTP 协议演进 | 幂等语义、二进制分帧、QUIC 独立流 | 仅自动重试幂等请求，移动弱网优先 `HTTP/3` 隔离丢包 |
-| 静态与动态服务 | 页缓存 `sendfile`、WSGI/ASGI 池 | 静态文件走内核零拷贝，高并发长连接动态网关选异步 ASGI |
-| 实时流式通信 | WebSocket 升级、`SSE` 文本事件流 | 协同对战选全双工 WebSocket，大模型逐词元输出选 `SSE` |
-| 边缘缓存中间盒 | 反向代理、`ETag/304`、UDP 全加密 | 内容哈希文件名配长保鲜，加密传输控制头防中间盒篡改 |
+| 名字寻址 | 三级授权树、CNAME、TTL | 长 TTL 降延迟，割接前调低 TTL 收窗口 |
+| 多路传输 | 幂等语义、HTTP/2、QUIC | 仅重试幂等请求，弱网启用 QUIC 隔丢包 |
+| 远程调用 | TLS 1.3、REST、gRPC | 开放接入选 JSON，内部微服务选 Protobuf |
+| 服务交付 | `sendfile`、ASGI、SSE | 静态走零拷贝，大模型词元流选原生 SSE |
+| 边缘分发 | 反向代理、`ETag` 304 | 哈希文件名配长缓存，入口页配协商校验 |
 
-公网应用层协议演进至此贯通，第 4.2.5 节将深入数据中心内部剖析内核旁路网络栈与 RDMA 高速互连。
+广域网应用层寻址、加密多路传输与边缘缓存体系至此贯通。下一节将深入数据中心内部，剖析内核旁路网络栈与 RDMA 高速互连。

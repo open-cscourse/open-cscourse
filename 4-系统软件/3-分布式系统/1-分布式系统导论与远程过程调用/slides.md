@@ -1,36 +1,37 @@
 # 分布式系统导论与远程过程调用
 
-## 本节逻辑脉络与核心问题
+## 部分故障与网络超时三态模糊性
 
-<!-- 大纲 分布式系统导论 -->
+<!-- 大纲 部分故障与分布式边界 -->
 
-![](fig/roadmap.svg){width=73%}
+![](fig/partial_failure_ambiguity.svg){width=64%}
 
-横向扩展与高可用驱动系统跨越单机边界。本节依次剖析部分失效与超时歧义、存根与二进制演进编码、幂等去重语义以及多路复用韧性治理。
+单机进程共享地址空间与供电边界，本地调用仅存在正常返回与整机同毁两种结局。跨网调用超时后，调用方单凭传输层无法区分去程丢包、已落盘但回包丢失与远端慢停顿三种真相。
 
-## 网络超时二义性与分布式故障模型谱系
+## 分布式计算八大谬误与位置透明代价
 
-![](fig/partial_failure_ambiguity.svg){width=67%}
+![](fig/eight_fallacies_cost.svg){width=64%}
 
-客户端超时无响应时无法仅凭传输层区分去程丢包、已执行但回包丢失与远端停顿三种真相；工程存储普遍立足部分同步网络与崩溃恢复模型。
+位置透明假象将跨网通信伪装为纳秒级内存读取，掩盖了高出四至六个量级的网络延迟与带宽约束。现代远程过程调用框架强制在接口契约中显式传入截止时限并暴露网络错误码。
 
-## IDL 存根生成与紧凑 TLV 二进制序列化
+## 接口定义语言与远程过程调用存根链路
 
-<!-- 大纲 远程过程调用 -->
+<!-- 大纲 存根链路与二进制模式演进 -->
 
-![](fig/rpc_idl_marshalling.svg){width=66%}
+![](fig/rpc_stub_skeleton_flow.svg){width=64%}
 
-接口定义语言自动生成客户端存根与服务端骨架，化解指针隔离与字节序异构；TLV 省去字段名字符串，依托唯一字段编号支撑滚动升级。
+接口定义语言契约自动编译生成客户端存根与服务端骨架，化解虚拟指针失效、字节序差异与对齐异构。存根负责参数扁平化编组与长度前缀分帧，骨架拆帧路由并反序列化还原入参对象。
 
-## Varint 变长编码与模式演进未知字段保留
+## 标签长度值变长编码与零拷贝扁平布局
 
-::: {.并排 left=48%}
+![](fig/tlv_evolution_zerocopy.svg){width=64%}
+
+模式驱动二进制格式省去字段名字符串，凭唯一字段编号与线型标签容许旧节点无损透传未知字段，废弃编号须标 `reserved` 禁复用。零拷贝扁平布局借偏移表原地直读，免除反序列化堆分配。
+
+## 变长整数压缩与未知字段无损透传实现
+
+::: {.并排 left=55%}
 ```python
-def zigzag_encode(n):
-    """将 64 位有符号整数折叠映射为小无符号整数，避免小负数占用 10 字节补码。"""
-    return ((n << 1) ^ (n >> 63)) & MASK64
-
-
 def encode_varint(val):
     """按每字节低 7 位载荷、最高位续传标志（MSB）编码无符号变长整数。"""
     if val < 0:
@@ -43,36 +44,22 @@ def encode_varint(val):
     return bytes(out)
 ```
 
-```python
-        if fno in schema:
-            name, ftype = schema[fno]
-            if ftype == "uint" and wtype == WIRE_VARINT:
-                decoded[name] = raw_val
-            elif ftype == "sint" and wtype == WIRE_VARINT:
-                decoded[name] = zigzag_decode(raw_val)
-            elif ftype == "str" and wtype == WIRE_LEN:
-                decoded[name] = raw_val.decode("utf-8")
-            else:
-                raise TypeError(f"wire_type mismatch on field {fno}")
-        else:
-            unknown.extend(buf[field_start:pos])
-    return decoded, bytes(unknown)
-```
+变长整数每字节低 7 位存有效载荷、最高位作续传标志，配合有符号折叠映射将四字段报文从紧凑 JSON 的 62 B 压缩至 18 B。
+
+旧版网关解码时按线型跨度将新增字段的 8 B 原字节保留在 `unknown` 切片中透传下游，支撑集群零停机滚动升级。
 :::
 
-测试中四字段消息由紧凑 JSON 的 `62 B` 缩至 `18 B`，旧版网关无损保留 `8 B` 未知字段透传下游。
+## 远程调用三级故障语义与幂等去重演进
 
-## 远程调用故障语义与持久化滑动窗口去重
+<!-- 大纲 幂等去重与全链路韧性运行时 -->
 
-<!-- 大纲 远程调用的语义与实现 -->
+![](fig/rpc_invocation_semantics.svg){width=64%}
 
-![](fig/rpc_semantics_dedup.svg){width=67%}
+不重试虽无重复副作用却惧怕瞬时丢包，盲目重传的至少一次语义仅对只读查询或主键覆盖写等天然幂等操作安全。非幂等扣款须携带唯一幂等键配合同事务持久化去重表，达成可观测单次生效。
 
-无去重时至少一次重试仅适用于天然幂等操作；非幂等业务须靠唯一请求号配合同事务持久化去重表与捎带确认裁剪达成单次生效语义。
+## 滑动窗口水位裁剪与同事务持久化去重
 
-## 滑动窗口水位裁剪与原子持久化去重实现
-
-::: {.并排 left=46%}
+::: {.并排 left=55%}
 ```python
     def _trim_client_window(self, client_id, ack_seq):
         """根据客户端捎带确认的 ack_seq 裁剪已收妥的历史去重项，防止去重表无限膨胀。"""
@@ -83,27 +70,26 @@ def encode_varint(val):
             self.trimmed_seq[client_id] = ack_seq
 ```
 
-```python
-        if self.enable_dedup:
-            self._trim_client_window(client_id, ack_seq)
-            if seq <= self.trimmed_seq.get(client_id, 0):
-                raise RuntimeError(f"stale duplicate seq={seq} already trimmed")
-            if (client_id, seq) in self.dedup_cache:
-                return self.dedup_cache[(client_id, seq)]
-```
+业务余额修改与 `(client_id, seq)` 去重结果同写一条预写式日志原子落盘，即使服务端断电重启也能重放历史结果 400 免于二次扣款。
+
+客户端捎带累积确认 `ack_seq` 持续推进裁剪水位线 `trimmed_seq`，回收旧缓存并当场拦截滞留的远古重复包。
 :::
 
-业务修改与去重缓存同写预写日志落盘，即使服务端断电重启也能精准重放历史结果并拦截低于水位线的远古重复包。
+## 单连接乱序多路复用与二选一客户端选路
 
-## 单连接乱序多路复用与全链路防雪崩治理
+![](fig/rpc_multiplex_discovery.svg){width=64%}
 
-![](fig/rpc_multiplex_resilience.svg){width=67%}
+单条常驻长连接在帧头注入 4 B `request_id`，令 5 ms 快查询越过 80 ms 慢查询乱序返回并唤醒对应协程，消除应用层队头阻塞。客户端订阅租约注册中心，借随机二选一挑选未决更少节点绕开慢实例。
 
-单连接注入 `request_id` 支持乱序响应匹配消除队头阻塞，P2C 二选一规避慢节点积压，截止时间传递与全抖动退避切断重试风暴。
+## 尾部截止期传播、全抖动退避与三态熔断
 
-## 二选一负载均衡与全链路截止时间预算扣减
+![](fig/deadline_jitter_breaker.svg){width=64%}
 
-::: {.并排 left=47%}
+多跳调用链逐跳扣减耗时并透传剩余预算，归零即在入口抛出 `DEADLINE_EXCEEDED` 短路截断无效僵尸请求。指数退避全抖动采样配合 10% 重试预算与三态熔断器，切断同步惊群与级联雪崩。
+
+## 二选一客户端选路与指数退避全抖动实现
+
+::: {.并排 left=55%}
 ```python
 def pick_p2c_backend(backends, rng=random):
     """二选一最少未决请求负载均衡（Power of Two Choices），规避慢节点队列堆积。"""
@@ -116,32 +102,19 @@ def pick_p2c_backend(backends, rng=random):
     return c1 if c1["inflight"] <= c2["inflight"] else c2
 ```
 
-```python
-def propagate_deadline_chain(initial_budget_ms, hop_exec_ms, net_hop_ms=2.0):
-    """全链路截止时间传递仿真，每跳扣减耗时与网络开销，预算耗尽时立即拦截下游僵尸调用。"""
-    remaining = float(initial_budget_ms)
-    executed_hops = []
-    for hop_name, cost_ms in hop_exec_ms:
-        if remaining <= 0.0:
-            return {"status": "DEADLINE_EXCEEDED", "executed": executed_hops, "remaining_ms": 0.0}
-        executed_hops.append(hop_name)
-        remaining -= (cost_ms + net_hop_ms)
-    if remaining < 0.0:
-        return {"status": "DEADLINE_EXCEEDED", "executed": executed_hops, "remaining_ms": 0.0}
-    return {"status": "OK", "executed": executed_hops, "remaining_ms": round(remaining, 2)}
-```
+随机抽取两台健康候选实例并比较本地在途未决计数 `inflight`，在 60 次派发中对积压 18 笔请求的慢节点实现零误派，且避免全局最闲单选的群体振荡。
+
+配合 `[0, min(cap, base * 2^k)]` 均匀随机退避采样，将同步重试脉冲平滑铺展到时间窗内。
 :::
 
-P2C 对积压慢节点实现零误派；上游预算耗尽时下游入口当即短路返回，免除无效僵尸查询消耗连接池。
+## 远程过程调用核心机制与容错防线对照
 
-## 远程过程调用核心机制与工程防线对照
+| 系统维度 | 核心协议机制 | 生产级容错准则 |
+| --- | --- | --- |
+| 部分故障边界 | 部分同步网络、崩溃恢复模型 | 认清超时三态模糊性，显式暴露时限与错误码 |
+| 跨语言序列化 | IDL 存根骨架、TLV、零拷贝表 | 无损保留未知字段，废弃号标 `reserved` 禁复用 |
+| 故障调用语义 | 天然幂等、`(client_id, seq)` | 状态与去重同写 WAL，借 `ack_seq` 水位裁剪内存 |
+| 复用与负载均衡 | 单连接 `request_id`、租约与 P2C | 乱序回包唤醒协程，随机二选一规避慢节点积压 |
+| 全链路过载韧性 | 剩余截止期透传、全抖动、熔断器 | 预算归零入口即拦截，随机抖动配重试预算防雪崩 |
 
-| 核心维度 | 关键状态与协议机制 | 常见故障隐患与工程应对法则 |
-|---|---|---|
-| 部分失效与模型 | 无共享内存、时钟漂移、崩溃恢复 | 认清超时三种不可区分真相，靠 WAL 恢复状态 |
-| 跨语言序列化 | IDL 存根骨架、TLV、Varint 与 ZigZag | 保留未知字段向前兼容，废弃字段标 `reserved` 禁复用 |
-| 故障调用语义 | 天然幂等、`(client_id, seq)` 去重表 | 业务变更与去重同事务落盘，借 `ack_seq` 裁剪旧项 |
-| 多路复用与选路 | 单连接 `request_id` 帧、服务发现、P2C | 乱序回包查表唤醒协程，随机二选一绕开慢节点 |
-| 全链路韧性治理 | 剩余截止时间透传、全抖动退避、熔断器 | 预算归零即刻快速失败，全抖动配重试预算防雪崩 |
-
-单次跨机通信就绪后，面对无全局精确物理时钟的多节点并发事件因果定序与一致性语义，第 4.3.2 节将深入展开。
+跨机点对点调用防线齐备后，下一小节将聚焦无全局精确物理时钟下的跨机因果逻辑时钟与多副本一致性模型。
