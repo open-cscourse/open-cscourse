@@ -1,22 +1,22 @@
 # 生成模型与隐式模型
 
-## 本节逻辑脉络与核心问题
+## 高维配分函数瓶颈与深度生成谱系
 
-<!-- 大纲 潜变量模型与生成对抗博弈 -->
+<!-- 大纲 潜变量变分推断与对抗博弈 -->
 
-![](fig/roadmap.svg){width=74%}
+![](fig/gen_taxonomy.svg){width=64%}
 
-高维密度建模受困于配分函数积分难解，深层显式计算图又受制于线性激活显存。本节依次剖析潜变量与对抗博弈、去噪扩散与直线流匹配、可控生成谱系以及深度均衡隐式求导。
+判别模型仅需做有限类别的指数归一化求和，而生成模型直接定义高维玻尔兹曼密度时会遭遇数百万维配分函数积分 $Z_\theta = \int \exp(-E_\theta(x))\,\mathrm{d}x$ 的指数级难解性。显式密度分支通过链式分解、可逆双射或变分下界计算似然，隐式与向量场分支则直接学习从高斯先验到数据流形的采样传输映射。
 
-## 四大深度生成建模范式的概率机制版图
+## 变分自编码器证据下界与重参数化穿透
 
-![](fig/gen_taxonomy.svg){width=74%}
+![](fig/vae_elbo_reparam.svg){width=64%}
 
-自回归模型与变分自编码器分别借链式分解和证据下界显式优化对数似然；生成对抗网络与扩散流匹配模型绕开配分函数积分，分别通过双网络零和博弈与多步向量场传输变换先验噪声。
+摊销编码器 $q_\phi(z \mid x)$ 利用 KL 散度非负性构造证据下界 $\mathcal{L}_{\text{ELBO}} = \mathbb{E}_{q_\phi}[\ln p_\theta(x \mid z)] - D_{\text{KL}}(q_\phi(z \mid x) \parallel p(z))$，兼顾高重构精度与标准正态潜空间规整性。重参数化变换 $z = \mu_\phi(x) + \sigma_\phi(x) \odot \epsilon$ 将随机抽样剥离为外生噪声输入，使梯度沿确定性仿射路径低方差无偏回传。
 
-## 变分重参数化梯度估计与对抗判别饱和对比
+## 重参数化梯度估计实现与无偏性核验
 
-::: {.并排 left=50%}
+::: {.并排 left=55%}
 ```python
 def vae_reparam_grad_estimate(mu, sigma, target, eps_list):
     """计算高斯先验 KL 散度，并用重参数化采样估计平方重构期望对 (mu, sigma) 的梯度。"""
@@ -32,6 +32,22 @@ def vae_reparam_grad_estimate(mu, sigma, target, eps_list):
     return kl_div, grad_mu, grad_sigma
 ```
 
+对角高斯后验与标准正态先验之间的散度拥有精确解析闭式解
+
+$$D_{\text{KL}} = \frac{1}{2}\sum_{j=1}^d \left(\mu_j^2 + \sigma_j^2 - 1 - \ln \sigma_j^2\right)$$
+
+外生噪声 $\epsilon \sim \mathcal{N}(0, 1)$ 仅作为常数因子参与前向合成，对 $(\mu, \sigma)$ 的采样梯度收敛于解析偏导 $2(\mu - c)$ 与 $2\sigma$。
+:::
+
+## 生成对抗博弈、流形分离饱和与梯度惩罚
+
+![](fig/gan_mechanics.svg){width=64%}
+
+生成器与判别器的极小极大博弈在最优判别器 $D^\star = p_{\text{data}} / (p_{\text{data}} + p_g)$ 下等价于最小化 JS 散度，但高维空间内真伪低维流形分离会使判别器落入零斜率饱和区并诱发模式坍塌。瓦瑟斯坦评论家利用推土机距离对偶形式与梯度范数惩罚 $(\|\nabla_{\hat{x}} f_\phi(\hat{x})\|_2 - 1)^2$，在流形分离区持续输出平滑牵引梯度。
+
+## 饱和判别器梯度消失与利普希茨评论家对比
+
+::: {.并排 left=55%}
 ```python
 def critic_gradient_comparison(separation, sigma=0.25):
     """对比真伪高斯分布间距为 separation 时饱和判别器梯度与 1-Lipschitz 评论家梯度。"""
@@ -43,45 +59,23 @@ def critic_gradient_comparison(separation, sigma=0.25):
     wgan_grad_norm = 1.0
     return {"d_star": d_star, "js_grad_norm": js_grad_norm, "wgan_grad_norm": wgan_grad_norm}
 ```
+
+设一维真伪窄高斯分布标准差为 $0.25$，当中心间距从 $0.3$ 拉大至 $3.0$ 时，经典博弈下 $D^\star(x_{\text{fake}})$ 下溢至 $10^{-31}$ 量级，生成器梯度从 $1.57$ 衰减至 $10^{-30}$ 以下。
+
+施加 1-利普希茨约束的瓦瑟斯坦评论家则不受分布间距影响，始终维持模长为 $1.0$ 的稳定更新信号。
 :::
 
-重参数化 $z = \mu + \sigma \epsilon$ 将随机性剥离为外生输入以实现低方差回传；真伪流形分离时 JS 判别梯度衰减至零，而 1-利普希茨评论家始终保持单位梯度。
-
-## 生成对抗博弈回路与瓦瑟斯坦距离梯度惩罚
-
-![](fig/gan_mechanics.svg){width=74%}
-
-经典极小极大博弈在最优判别器下等价于最小化 Jensen-Shannon 散度，易因低维流形无交集出现判别器饱和与模式坍塌；WGAN-GP 利用推土机距离对偶形式与梯度范数惩罚提供全局平滑梯度。
-
-## 去噪扩散闭式加噪、直线流匹配与潜空间引导
+## 去噪扩散马尔可夫链与对数密度分数匹配
 
 <!-- 大纲 扩散模型、流匹配与可控生成 -->
 
-![](fig/diffusion_flow.svg){width=74%}
+![](fig/ddpm_markov.svg){width=64%}
 
-前向马尔可夫链可一步闭式采样加噪态 $x_t$，并由网络预测噪声 $\epsilon_\theta(x_t, t)$ 近似对数密度分数场；流匹配沿直线插值直接回归恒定速度 $x_1 - z_0$，配合潜空间压缩与无分类器引导实现高效可控生成。
+依托独立高斯变量可加性，前向马尔可夫加噪链在任意时刻 $t$ 均可一步闭式采样 $x_t = \sqrt{\bar{\alpha}_t} x_0 + \sqrt{1 - \bar{\alpha}_t} \epsilon$。时间条件网络预测所加白噪声的均方误差目标在缩放系数 $-\sqrt{1 - \bar{\alpha}_t}$ 下等价于估计数据对数密度分数场 $\nabla_{x_t} \ln q(x_t)$，因 $\nabla_x \ln Z_\theta = 0$ 自然消除了配分函数依赖。
 
-## 任意步前向闭式加噪与确定性无分类器引导去噪
+## 无分类器引导与确定性跳步去噪实现
 
-::: {.并排 left=50%}
-```python
-def make_alpha_bars(betas):
-    """由前向加噪方差序列 beta_1..beta_T 预计算累积信号保留系数 alpha_bar_t。"""
-    alpha_bars = []
-    prod = 1.0
-    for b in betas:
-        prod *= 1.0 - b
-        alpha_bars.append(prod)
-    return alpha_bars
-
-
-def diffusion_forward_closed_form(x0, eps, alpha_bar_t):
-    """利用高斯可加性一步闭式采样第 t 步加噪状态 x_t。"""
-    signal_scale = math.sqrt(alpha_bar_t)
-    noise_scale = math.sqrt(1.0 - alpha_bar_t)
-    return [signal_scale * v + noise_scale * e for v, e in zip(x0, eps)]
-```
-
+::: {.并排 left=55%}
 ```python
 def ddim_cfg_reverse_step(xt, eps_uncond, eps_cond, ab_t, ab_prev, guidance_w=1.0):
     """结合无分类器引导（CFG）与确定性 DDIM 公式执行单步反向去噪更新。"""
@@ -95,49 +89,37 @@ def ddim_cfg_reverse_step(xt, eps_uncond, eps_cond, ab_t, ab_prev, guidance_w=1.
     noise_prev = math.sqrt(1.0 - ab_prev)
     return [sig_prev * x0 + noise_prev * e for x0, e in zip(x0_pred, eps_hat)]
 ```
+
+无分类器引导在同一网络中联合训练有条件与空条件分支，采样阶段按尺度 $w > 1$ 外推语义方向
+
+$$\hat{\epsilon}_\theta = \epsilon_\theta(x_t, \varnothing) + w\big(\epsilon_\theta(x_t, c) - \epsilon_\theta(x_t, \varnothing)\big)$$
+
+配合确定性非马尔可夫 DDIM 跳步更新，仅需 20 至 50 步即可完成高质量条件采样与图像潜空间反演。
 :::
 
-高斯可加性允许在训练时随机抽取时刻 $t$ 一步合成 $x_t$；采样阶段结合无分类器引导外推条件语义方向，并用确定性 DDIM 公式大幅缩减去噪步数。
+## 连续时间直线流匹配与潜空间条件引导
 
-## 直线流匹配常微分方程向量场与少步欧拉采样
+![](fig/flow_matching.svg){width=64%}
 
-::: {.并排 left=50%}
-```python
-def bimodal_exact_velocity(xt, t, mode_mu=2.0, data_sigma=0.2):
-    """一维对称双峰混合高斯目标分布在直线流匹配路径下的解析最优边缘速度场。"""
-    vt = (1.0 - t) ** 2 + (t * data_sigma) ** 2
-    cov = t * (data_sigma ** 2) - (1.0 - t)
-    logit = max(-500.0, min(500.0, (2.0 * t * mode_mu * xt) / vt))
-    w_pos = 1.0 / (1.0 + math.exp(-logit))
-    v_pos = mode_mu + (cov / vt) * (xt - t * mode_mu)
-    v_neg = -mode_mu + (cov / vt) * (xt + t * mode_mu)
-    return w_pos * v_pos + (1.0 - w_pos) * v_neg
-```
+流匹配与修正流直接在噪声 $z_0$ 与样本 $x_1$ 间架设直线插值 $x_t = (1 - t) z_0 + t x_1$ 并回归恒定速度向量 $x_1 - z_0$，显著降低了常微分方程离散欧拉积分的轨迹曲率与截断误差。结合 8 倍空间下采样的潜空间感知压缩架构，自注意力单步计算开销可降低 4096 倍并支撑多模态高清合成。
 
-```python
-def rectified_flow_euler_sample(z0_list, velocity_fn, num_steps):
-    """沿常微分方程 dx_t / dt = v(x_t, t) 用欧拉法将先验噪声传输至目标数据分布。"""
-    dt = 1.0 / num_steps
-    xs = list(z0_list)
-    for step in range(num_steps):
-        t = step * dt
-        xs = [x + dt * velocity_fn(x, t) for x in xs]
-    return xs
-```
-:::
+## 隐式神经表示坐标网络与能量平衡态动力学
 
-流匹配在噪声 $z_0$ 与样本 $x_1$ 间建立直线路径 $x_t = (1-t)z_0 + t x_1$，大幅减小轨迹曲率与欧拉积分截断误差，与自回归及离散扩散共同支撑现代多模态生成。
+<!-- 大纲 隐式表示、均衡不动点与可微优化 -->
 
-## 显式多层展开缓存与隐式深度均衡层显存对照
+![](fig/inr_ebm_dynamics.svg){width=64%}
 
-<!-- 大纲 隐式均衡层与可微凸优化 -->
+隐式神经表示利用配傅里叶位置编码的多层感知机将连续空间坐标 $(x, y, z)$ 直接映射为密度、辐射或有向距离场，以不足 2 MiB 的网络权重替代 16 GiB 的稠密三维体素网格。能量模型则借助对比散度与沿 $-\nabla_x E_\theta(x)$ 游走的朗之万动力学压低真样本势能并抬高伪样本势能，隐式塑造低能平衡流形。
 
-![](fig/deq_implicit.svg){width=75%}
+## 显式多层激活缓存与深度均衡层常数显存求导
 
-传统显式展开 $L$ 层网络必须常驻全部中间激活以供链式法则逐层回传；深度均衡层在前向调用黑盒求根器寻找不动点 $z^\star = f_\theta(z^\star, x)$ 而不存轨迹，将激活显存降至常数级 $O(1)$。
+![](fig/deq_implicit.svg){width=64%}
 
-## 基于隐函数定理的不动点常数显存反向求导
+传统显式展开 $L$ 层网络必须常驻全部中间激活张量以供链式法则逐层回传，激活显存随深度按 $O(L)$ 线性增长。深度均衡层在前向脱离自动微分调用拟牛顿求根器寻找不动点 $z^\star = f_\theta(z^\star, x)$，反向仅依托隐函数定理在唯一暂存点 $z^\star$ 处解一次线性系统，将激活显存降至常数级 $O(1)$。
 
+## 深度均衡不动点求根与隐函数一步线性求导
+
+::: {.并排 left=55%}
 ```python
 def deq_fixed_point_and_ift_grad(W, x, target, max_iter=80, tol=1e-12):
     """前向不存轨迹迭代求不动点 z* = tanh(W z* + x)，反向用隐函数定理一步求精确梯度。"""
@@ -157,4 +139,9 @@ def deq_fixed_point_and_ift_grad(W, x, target, max_iter=80, tol=1e-12):
     return z, grad_W, v
 ```
 
-对平衡方程施加隐函数定理后，反向传播仅需在唯一暂存点 $z^\star$ 处解一次线性系统 $(I - J_f^\top) u^\star = \nabla_{z^\star}\mathcal{L}$；同一求导法则同样支持对凸二次规划 KKT 最优性条件端到端求导。
+对平衡方程 $z^\star = f_\theta(z^\star, x)$ 施加隐函数定理后，反向传播归结为利用单步向量与雅可比乘积求解伴随向量
+
+$$\left(I - J_{f, z^\star}^\top\right) u^\star = \nabla_{z^\star} \mathcal{L}$$
+
+所得梯度与显式展开 80 层的逐层反向传播在 $10^{-12}$ 精度内一致；同一隐函数求导机制同样适用于对凸二次规划 KKT 最优性条件端到端求导。
+:::

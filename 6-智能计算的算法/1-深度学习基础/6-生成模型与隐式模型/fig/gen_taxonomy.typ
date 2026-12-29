@@ -1,48 +1,42 @@
-// 6.1.6 四大深度生成建模范式的概率机制与特性对比版图。
+// 6.1.6 深度生成建模谱系：显式密度建模与隐式向量场采样对比。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  let bw = 3.24
-  let gap = 0.42
-  let W = 4 * bw + 3 * gap  // 14.22 cm
+  let cw = 3.24
+  let gap = 0.30
 
-  unit(draw, (0, 5.55), (W, 6.32),
-    align(center)[*深度生成建模核心目标* #h(6pt) #small[从经验样本学习高维分布 $p_theta (x) approx p_("data")(x)$ 并采样高保真多样新样本]],
-    bg: grey, c: ink, w: 0.8pt)
+  unit(draw, (3.4, 5.75), (14.0, 6.95),
+    align(center)[高维生成建模 $p_theta (x)$\ #small[规避难解配分函数积分 $Z_theta = integral exp(-E_theta (x)) dif x$]],
+    bg: grey, c: ink)
 
-  unit(draw, (0, 4.68), (2 * bw + gap, 5.32),
-    align(center)[#tiny[*显式似然驱动家族*（直接计算或下界逼近对数似然 $ln p_theta (x)$）]],
-    bg: accent.lighten(92%), c: accent, w: 0.8pt)
+  unit(draw, (0.1, 4.05), (10.42, 5.00),
+    align(center)[#small[显式密度分支（链式分解、可逆双射或变分下界）]],
+    bg: accent.lighten(92%), c: accent)
 
-  unit(draw, (2 * (bw + gap), 4.68), (W, 5.32),
-    align(center)[#tiny[*隐式采样与向量场传输家族*（绕开配分函数直接变换先验噪声）]],
-    bg: warn.lighten(93%), c: warn, w: 0.8pt)
+  unit(draw, (10.72, 4.05), (17.50, 5.00),
+    align(center)[#small[隐式与向量场分支（直接变换先验噪声）]],
+    bg: bad.lighten(93%), c: bad)
+
+  line((7.2, 5.75), (5.26, 5.00), stroke: 0.8pt + accent, mark: arrow(accent))
+  line((10.2, 5.75), (14.11, 5.00), stroke: 0.8pt + bad, mark: arrow(bad))
 
   let cards = (
-    (0 * (bw + gap), accent, [*自回归生成模型*],
-      [$p_theta (x) = product_i p_theta (x_i | x_(<i))$],
-      [精确链式对数似然 \ 交叉熵单步并行训练 \ 逐词元串行解码采样 \ 模式覆盖全、适合离散]),
-    (1 * (bw + gap), accent, [*变分自编码器 VAE*],
-      [$ln p_theta (x) >= cal(L)_("ELBO")$],
-      [引入编码器 $q_phi (z | x)$ \ 重构似然减先验散度 \ 潜空间一步前向解码 \ 训练稳定但易偏平滑]),
-    (2 * (bw + gap), warn, [*生成对抗网络 GAN*],
-      [$min_G max_D V(D, G)$],
-      [生成器与判别器博弈 \ 无显式密度一步采样 \ 细节锐利、推理极快 \ 易发饱和与模式坍塌]),
-    (3 * (bw + gap), ok_col, [*扩散与流匹配模型*],
-      [$x_0 <-> x_t <-> z ~ cal(N)(0, I)$],
-      [多步加噪与去噪回归 \ 噪声预测或直线流场 \ 数步至数十步迭代采样 \ 兼顾高保真与全模式]),
+    (0.10 + 0 * (cw + gap), accent, [自回归模型], [$product_i p_theta (x_i | x_(<i))$], [链式精确似然\ 逐词串行采样]),
+    (0.10 + 1 * (cw + gap), accent, [正则化流], [$x = f_theta (z)$], [可逆双射变换\ 雅可比行列式]),
+    (0.10 + 2 * (cw + gap), accent, [变分自编码器], [$cal(L)_("ELBO") <= ln p_theta (x)$], [潜变量下界\ 一步平滑解码]),
+    (0.10 + 3 * (cw + gap), bad, [生成对抗网络], [$min_G max_D V(D, G)$], [双网络博弈\ 一步锐利采样]),
+    (0.10 + 4 * (cw + gap), ok_col, [扩散与流匹配], [$dif x_t = v_theta (x_t, t) dif t$], [多步去噪流场\ 高保真全模式]),
   )
 
-  for (x, col, title, eq, desc) in cards {
-    rect((x, 1.32), (x + bw, 4.45), radius: 0.10, fill: col.lighten(95%), stroke: 0.85pt + col)
-    content((x + bw / 2, 4.08), anchor: "center", text(fill: col)[#title])
-    content((x + bw / 2, 3.55), anchor: "center", tiny[#eq])
-    line((x + 0.32, 3.22), (x + bw - 0.32, 3.22), stroke: 0.5pt + col.lighten(40%))
-    content((x + bw / 2, 2.25), anchor: "center", align(center, tiny[#desc]))
+  for (idx, item) in cards.enumerate() {
+    let (x, col, title, eq, desc) = item
+    rect((x, 0.35), (x + cw, 3.35), radius: 0.12, fill: col.lighten(95%), stroke: 0.85pt + col)
+    content((x + cw / 2, 2.92), anchor: "center", text(fill: col)[#title])
+    content((x + cw / 2, 2.28), anchor: "center", tiny[#eq])
+    line((x + 0.32, 1.88), (x + cw - 0.32, 1.88), stroke: 0.5pt + col.lighten(40%))
+    content((x + cw / 2, 1.10), anchor: "center", align(center, tiny[#desc]))
+    let px = if idx < 3 { 5.26 } else { 14.11 }
+    line((x + cw / 2, 4.05), (x + cw / 2, 3.35), stroke: 0.75pt + col, mark: arrow(col))
   }
-
-  unit(draw, (0, 0.10), (W, 1.08),
-    align(center)[#tiny[*生成模型三难权衡（Trilemma）演进规律*\ 早期模型难以同时兼顾快速采样、高样本细节质量与完整多峰模式覆盖，现代潜空间流匹配与少步蒸馏正逐步弥合三者鸿沟]],
-    new: false, w: 0.75pt)
 })

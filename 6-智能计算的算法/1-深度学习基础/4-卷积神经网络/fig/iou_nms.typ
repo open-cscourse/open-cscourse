@@ -1,61 +1,51 @@
-// 6.1.4 目标检测边界框交并比（IoU）几何定义与非极大值抑制（NMS）去重流程示意图。
+// 边界框交并比几何面积比定义与贪心非极大值抑制去重流程。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
 
-  // 左面板：交并比 IoU 几何定义
-  rect((0, 0.10), (5.80, 5.20), radius: 0.12, fill: white, stroke: 0.8pt + ink)
-  content((2.90, 4.88), anchor: "center", [*边界框交并比（IoU）几何定义*])
+  // 左框：交并比 IoU 几何定义
+  rect((0, 0), (7.2, 6.0), radius: 0.14, fill: white, stroke: 0.8pt + ink)
+  content((3.6, 5.55), anchor: "center", small[边界框交并比 IoU 面积定义])
 
-  rect((0.62, 2.25), (3.22, 4.42), fill: accent.lighten(90%), stroke: 1.0pt + accent)
-  rect((1.88, 1.62), (4.70, 3.78), fill: warn.lighten(92%), stroke: 1.0pt + warn)
-  rect((1.88, 2.25), (3.22, 3.78), fill: accent.lighten(62%), stroke: 1.0pt + ink)
+  rect((0.65, 2.75), (4.05, 5.00), fill: accent.lighten(90%), stroke: 1.0pt + accent)
+  rect((2.25, 1.95), (5.95, 4.30), fill: bad.lighten(92%), stroke: 1.0pt + bad)
+  rect((2.25, 2.75), (4.05, 4.30), fill: accent.lighten(62%), stroke: 1.0pt + ink)
 
-  content((1.24, 4.12), anchor: "center", tiny(text(fill: accent)[*真实框 $A$*]))
-  content((4.04, 1.92), anchor: "center", tiny(text(fill: warn)[*预测框 $B$*]))
-  content((2.55, 3.02), anchor: "center", align(center, tiny[*交集区域*\ $A inter B$]))
-  content((4.95, 4.12), anchor: "center", tiny[并集 $A union B$])
+  content((1.45, 4.55), anchor: "center", tiny(text(fill: accent)[框 $A$]))
+  content((5.05, 2.40), anchor: "center", tiny(text(fill: bad)[框 $B$]))
+  content((3.15, 3.52), anchor: "center", tiny[$A inter B$])
 
-  unit(draw, (0.26, 0.30), (5.54, 1.38),
-    align(center)[#tiny[$"IoU"(A, B) = "Area"(A inter B) / "Area"(A union B) in [0, 1]$] \
-      #v(2pt)
-      #tiny[尺度无关地统一度量定位重合度与重叠冗余]],
+  unit(draw, (0.35, 0.35), (6.85, 1.55),
+    tiny[$"IoU"(A, B) = "Area"(A inter B) / "Area"(A union B) in [0, 1]$],
     new: true, w: 0.75pt)
 
-  // 右面板：贪心非极大值抑制 NMS 流程
-  rect((6.12, 0.10), (13.90, 5.20), radius: 0.12, fill: white, stroke: 0.8pt + ink)
-  content((10.01, 4.88), anchor: "center", [*贪心非极大值抑制（NMS）冗余框剔除机制*])
+  // 右框：贪心非极大值抑制 NMS 流程
+  rect((7.7, 0), (17.4, 6.0), radius: 0.14, fill: white, stroke: 0.8pt + ink)
+  content((12.55, 5.55), anchor: "center", small[贪心非极大值抑制 NMS 去重流程])
 
-  rect((6.36, 1.60), (9.96, 4.52), radius: 0.08, fill: grey.lighten(45%), stroke: 0.6pt + ink.lighten(40%))
-  // 目标甲的三个重叠框
-  rect((6.56, 2.94), (8.16, 4.24), fill: none, stroke: (paint: warn, thickness: 0.8pt, dash: "dashed"))
-  content((7.84, 4.37), anchor: "center", tiny(text(fill: warn)[0.86]))
-  rect((6.80, 2.72), (8.38, 4.02), fill: none, stroke: (paint: warn, thickness: 0.8pt, dash: "dashed"))
-  content((7.16, 2.54), anchor: "center", tiny(text(fill: warn)[0.79]))
-  rect((6.68, 2.83), (8.28, 4.13), fill: accent.lighten(82%), stroke: 1.2pt + accent)
-  content((7.48, 3.48), anchor: "center", tiny(text(fill: accent)[*目标甲 0.94*]))
+  rect((8.05, 1.85), (12.45, 5.05), radius: 0.10, fill: grey.lighten(45%), stroke: 0.6pt + ink.lighten(40%))
+  rect((8.30, 3.45), (10.35, 4.80), fill: none, stroke: (paint: bad, thickness: 0.8pt, dash: "dashed"))
+  rect((8.65, 3.15), (10.65, 4.50), fill: none, stroke: (paint: bad, thickness: 0.8pt, dash: "dashed"))
+  rect((8.45, 3.30), (10.50, 4.65), fill: accent.lighten(82%), stroke: 1.2pt + accent)
+  content((9.48, 3.98), anchor: "center", tiny(text(fill: accent)[甲 0.94]))
 
-  // 目标乙的独立高分框
-  rect((8.44, 1.74), (9.82, 2.82), fill: ok_col.lighten(84%), stroke: 1.15pt + ok_col)
-  content((9.13, 2.28), anchor: "center", tiny(text(fill: ok_col)[*目标乙 0.88*]))
+  rect((10.45, 2.05), (12.25, 3.25), fill: ok_col.lighten(84%), stroke: 1.15pt + ok_col)
+  content((11.35, 2.65), anchor: "center", tiny(text(fill: ok_col)[乙 0.88]))
 
-  // 右侧三步迭代筛选
-  unit(draw, (10.18, 3.66), (13.68, 4.50),
-    tiny[*1. 按类别置信度降序* \ `[0.94, 0.88, 0.86, 0.79]`],
+  unit(draw, (12.80, 4.10), (17.05, 5.05),
+    tiny[1. 得分降序排列 \ $0.94, 0.88, 0.86, 0.79$],
     bg: white, c: ink, w: 0.7pt)
-  line((11.93, 3.66), (11.93, 3.44), stroke: 0.7pt + ink, mark: arrow(ink))
-  unit(draw, (10.18, 2.62), (13.68, 3.42),
-    tiny[*2. 锁定首框 0.94 算 IoU* \ 抑制超阈值框 `0.86` 与 `0.79`],
-    bg: warn.lighten(92%), c: warn, w: 0.7pt)
-  line((11.93, 2.62), (11.93, 2.40), stroke: 0.7pt + ink, mark: arrow(ink))
-  unit(draw, (10.18, 1.60), (13.68, 2.38),
-    tiny[*3. 保留独立首框 0.88* \ 输出无冗余框 `[0.94, 0.88]`],
+  line((14.92, 4.10), (14.92, 3.82), stroke: 0.7pt + ink, mark: arrow(ink))
+  unit(draw, (12.80, 2.85), (17.05, 3.80),
+    tiny[2. 锁定首框 0.94 \ 剔除重叠框 0.86 与 0.79],
+    bg: bad.lighten(92%), c: bad, w: 0.7pt)
+  line((14.92, 2.85), (14.92, 2.57), stroke: 0.7pt + ink, mark: arrow(ink))
+  unit(draw, (12.80, 1.85), (17.05, 2.55),
+    tiny[3. 保留独立框乙 0.88],
     bg: ok_col.lighten(90%), c: ok_col, w: 0.7pt)
 
-  unit(draw, (6.36, 0.30), (13.68, 1.38),
-    align(center)[#tiny[同一目标周边重叠度超过阈值 $"IoU"_"thresh"$ 的次优候选框被剔除] \
-      #v(2pt)
-      #tiny[低交并比的相邻独立目标框（如目标乙 `0.88`）得以完整保留]],
-    new: false, w: 0.7pt)
+  unit(draw, (8.05, 0.35), (17.05, 1.55),
+    tiny[滤除同目标高 IoU 重叠框，完整保留低重叠相邻目标框],
+    bg: white, c: ink, w: 0.7pt)
 })

@@ -1,122 +1,103 @@
 # 人工智能与机器学习入门
 
-## 本节逻辑脉络与核心问题
+## 从显式规则编程到经验风险最小化
+<!-- 大纲 学习范式与经验风险 -->
 
-<!-- 大纲 机器学习范式与经验风险 -->
+![](fig/paradigm_erm.svg){width=64%}
 
-![](fig/roadmap.svg){width=74%}
+自然图像与人类语言在高维连续空间中存在无穷变体，无法由程序员手工穷举确定性条件分支。统计机器学习选定参数化假设空间 $\mathcal{H} = \{f_\theta\}$ 与损失函数 $\ell$，在独立同分布训练集上极小化平均经验风险 $\hat{R}(\theta)$ 以自动求解可泛化参数。
 
-高维感知任务难以由人工穷举显式分支规则。本节依次建立机器学习任务框架与经验风险最小化准则，推导线性分类回归模型与小批量随机梯度下降，并剖析偏差方差分解、正则化与线性超平面局限。
+## 机器学习四类引导信号范式
 
-## 从符号规则编程到经验风险最小化
+![](fig/learning_paradigms.svg){width=64%}
 
-![](fig/paradigm_erm.svg){width=75%}
+监督学习依靠成对标签 $(x, y)$ 拟合回归或分类映射，自监督学习通过程序化遮盖无标注序列从上下文内部生成高密度预测目标。无监督学习在无标签样本上挖掘聚类与低维流形结构，强化学习则在动态环境交互轨迹中依据延迟标量奖励优化长期回报策略。
 
-传统编程依赖人工编写确定性规则；监督学习选定参数化假设空间 $\mathcal{H} = \{f_\theta\}$ 与损失函数 $\ell$，在独立同分布训练集上最小化平均经验风险 $\hat{R}(\theta) = \frac{1}{N}\sum_{i=1}^N \ell(f_\theta(x^{(i)}), y^{(i)})$ 以逼近未知期望风险。
+## 线性超平面切分与多分类交叉熵
+<!-- 大纲 线性模型与随机梯度寻优 -->
 
-## 多分类 Softmax 交叉熵损失与解析梯度
+![](fig/linear_softmax_geom.svg){width=64%}
 
-<!-- 大纲 线性模型与随机梯度下降 -->
+单层线性分类器的类别分界面 $(w_c - w_k)^\top x + (b_c - b_k) = 0$ 在特征空间中恒为平直超平面。最大化多分类条件对数似然在数学上严格等价于最小化预测概率分布 $p$ 与独热真实分布 $q$ 之间的平均交叉熵损失 $-\frac{1}{N}\sum_{i=1}^N \ln p^{(i)}_{y^{(i)}}$。
 
+## 数值稳定归一化指数与概率残差梯度
+
+::: {.并排 left=55%}
 ```python
-def softmax_ce_loss_and_grad(x_batch, y_batch, w_mat, b_vec, lam=0.0):
-    """计算小批量多分类 Softmax 交叉熵损失与关于权重和偏置的解析梯度。"""
-    bsz, dim, num_cls = len(x_batch), len(w_mat), len(b_vec)
-    loss_sum, grad_b = 0.0, [0.0] * num_cls
-    grad_w = [[lam * w_mat[j][c] for c in range(num_cls)] for j in range(dim)]
-    for x, y in zip(x_batch, y_batch):
-        logits = [sum(x[j] * w_mat[j][c] for j in range(dim)) + b_vec[c] for c in range(num_cls)]
-        probs = softmax_probs(logits)
-        loss_sum -= math.log(max(probs[y], 1e-15))
-        for c in range(num_cls):
-            diff = (probs[c] - (1.0 if c == y else 0.0)) / bsz
-            grad_b[c] += diff
-            for j in range(dim):
-                grad_w[j][c] += diff * x[j]
-    reg = 0.5 * lam * sum(w_mat[j][c] ** 2 for j in range(dim) for c in range(num_cls))
-    return loss_sum / bsz + reg, grad_w, grad_b
+def softmax_probs(logits):
+    """采用减去最大值平移的数值稳定方式将单样本得分向量映射为类别概率分布。"""
+    m = max(logits)
+    exps = [math.exp(z - m) for z in logits]
+    denom = sum(exps)
+    return [e / denom for e in exps]
 ```
 
-最大化多分类条件对数似然等价于最小化经验交叉熵损失，损失关于原始得分 $z$ 的梯度化简为预测概率与独热标签之差 $(p - q)$。
+分子与分母同步减去单样本最大得分 $m = \max_k z_k$，将指数输入限制在非正区间 $(-\infty, 0]$，彻底消除浮点指数上溢故障。
 
-## 梯度下降步长收敛条件与小批量矩阵向量化
+归一化指数与交叉熵对数求导时指数同对数相互抵消，关于原始得分 $z$ 的解析梯度化简为线性残差 $\partial \ell_{\text{CE}} / \partial z = p - q$。
+:::
 
-![](fig/gd_contours.svg){width=75%}
+## 小批量随机梯度下降与矩阵化算术强度
 
-闭式正规方程受困于 $O(d^3)$ 矩阵求逆开销；一阶梯度下降须将步长控制在 $0 < \eta < 2/\lambda_{\max}$ 内以防超调发散，小批量抽样则把零散内积聚合成高算术强度的稠密矩阵乘法。
-
-## 小批量随机梯度下降训练循环
-
+::: {.并排 left=55%}
 ```python
-def train_minibatch_sgd(x_train, y_train, num_classes, lr=0.2, batch_size=16,
-                        epochs=60, lam=1e-4, seed=42):
-    """使用小批量随机梯度下降训练多分类线性分类器并返回参数与各轮损失轨迹。"""
-    rng, n, dim = random.Random(seed), len(x_train), len(x_train[0])
-    w_mat = [[rng.uniform(-0.05, 0.05) for _ in range(num_classes)] for _ in range(dim)]
-    b_vec, indices, history = [0.0] * num_classes, list(range(n)), []
-    for _ in range(epochs):
-        rng.shuffle(indices)
-        for s in range(0, n, batch_size):
-            xb = [x_train[i] for i in indices[s : s + batch_size]]
-            yb = [y_train[i] for i in indices[s : s + batch_size]]
-            _, gw, gb = softmax_ce_loss_and_grad(xb, yb, w_mat, b_vec, lam=lam)
-            b_vec = [b_vec[c] - lr * gb[c] for c in range(num_classes)]
-            w_mat = [[w_mat[j][c] - lr * gw[j][c] for c in range(num_classes)] for j in range(dim)]
-        history.append(softmax_ce_loss_and_grad(x_train, y_train, w_mat, b_vec, lam=lam)[0])
-    return w_mat, b_vec, history
+def quadratic_gd_trajectory(lam_max, lr, steps=12, theta0=1.0):
+    """模拟一维二次目标 0.5 * lam_max * theta^2 在学习率 lr 下的梯度下降参数轨迹。"""
+    traj, theta = [theta0], theta0
+    for _ in range(steps):
+        theta = theta - lr * (lam_max * theta)
+        traj.append(theta)
+    return traj
 ```
 
-每轮遍历前随机打乱样本下标并按批大小切分无放回子集，既将随机梯度方差按 $1/B$ 缩减，又避免全批量遍历海量冗余样本的延迟。
+闭式正规方程在非二次损失上无解析根，且构造与求逆 $d \times d$ 格拉姆矩阵需消耗 $O(d^2)$ 内存与 $O(d^3)$ 立方级算力。
 
-## 模型容量、偏差方差分解与三集物理隔离
+小批量随机梯度下降仅需 $O(d)$ 内存，既将随机梯度方差按 $1/B$ 缩减，又把访存受限的矩阵乘向量聚合成高算术强度的稠密矩阵乘法。
+:::
 
-<!-- 大纲 泛化理论、正则化与非线性边界 -->
+## 学习率步长收敛阈值与曲率条件数
 
-![](fig/bias_variance.svg){width=75%}
+![](fig/gd_contours.svg){width=64%}
 
-期望测试均方误差分解为偏差平方、方差与不可约噪声之和；工程调优必须严格隔离训练集、验证集（或 $K$ 折交叉验证）与单次盲测的测试集以杜绝信息泄露。
+在最大曲率上界为 $L$（二次目标下即最大特征值 $\lambda_{\max}$）的平滑损失曲面上，梯度下降稳定收敛要求步长满足 $0 < \eta < 2/\lambda_{\max}$，单步理论最优步长为 $\eta = 1/L$。特征量纲悬殊令条件数 $\kappa = \lambda_{\max}/\lambda_{\min} \gg 1$ 时，全局步长受陡坡方向限制而在平缓谷底产生低效锯齿折返。
 
-## 多项式特征映射与 L2 岭回归闭合求解
+## 假设容量扩张：从偏差方差权衡到双下降
+<!-- 大纲 泛化评估、正则化与线性边界 -->
 
+![](fig/capacity_double_descent.svg){width=64%}
+
+期望测试平方误差精确分解为偏差平方、方差与不可约噪声 $\sigma^2$ 之和，欠参数化区内容量过小导致高偏差欠拟合，容量逼近样本数 $p \approx N$ 则触发高方差过拟合尖峰。跨越插值阈值进入过参数化区 $p \gg N$ 后，随机梯度下降自动挑出最小欧氏范数插值解，驱动测试风险二次平滑下降。
+
+## 三集物理隔离防泄漏与交叉验证
+
+![](fig/data_split_kfold.svg){width=64%}
+
+训练集仅用于梯度更新模型参数 $\theta$，验证集用于横向遴选阶数 $M$、学习率 $\eta$ 与正则系数 $\lambda$ 等超参数，封存测试集严禁参与调参以阻断数据泄漏。小样本场景下在开发池内部执行 $K$ 折交叉验证轮换留出一折评估，以 $K$ 轮验证均值稳健锁定最优超参数。
+
+## 多项式特征映射与岭回归对角阻尼
+
+::: {.并排 left=55%}
 ```python
 def poly_features(x_vals, degree):
     """将一维标量序列映射为 0 至 degree 阶多项式特征矩阵。"""
     return [[x ** p for p in range(degree + 1)] for x in x_vals]
-
-
-def fit_polynomial_ridge(x_vals, y_vals, degree, lam=0.0):
-    """构造多项式特征并求解带 L2 正则化的岭回归正规方程（常数项不施加惩罚）。"""
-    phi = poly_features(x_vals, degree)
-    n, d = len(phi), degree + 1
-    xtx = [[sum(phi[i][r] * phi[i][c] for i in range(n)) for c in range(d)] for r in range(d)]
-    for j in range(1, d):
-        xtx[j][j] += n * lam
-    xty = [sum(phi[i][r] * y_vals[i] for i in range(n)) for r in range(d)]
-    return solve_linear_system(xtx, xty)
 ```
 
-无约束高阶多项式为迎合局部训练噪声会产生剧烈权重震荡；岭回归在非截距主对角线垫高 $N\lambda$，显著改善条件数并压制高阶方差。
+在 10 个含噪正弦采样点上，无约束九阶多项式斜率二范数膨胀至 1427.2，令独立测试集均方误差恶化至 5898.7。
 
-## L1 稀疏菱形与 L2 圆形约束的几何对比
+岭回归附加 $\frac{\lambda}{2}\|w\|_2^2$ 在主对角线垫高正阻尼 $N\lambda$，$\lambda = 0.01$ 即可将权重范数压回 2.61，测试均方误差降至 0.031。
+:::
 
-![](fig/l1_l2_geom.svg){width=74%}
+## L1 菱形稀疏截断与 L2 圆形权重收缩
 
-$L_1$ 菱形可行域的尖角恰好位于坐标轴上，向外扩张的损失等值线极易先触碰顶点而令冗余特征权重精确归零；$L_2$ 圆周处处光滑，使各维权重按比例平滑衰减。
+![](fig/l1_l2_geom.svg){width=64%}
 
-## 异或线性不可分局限与非线性特征映射
+$L_1$ 绝对值约束围成的菱形可行域四个尖角坐落在坐标轴上，向外扩张的损失椭圆等值线极易率先触碰坐标轴顶点而将冗余特征权重精确截断为 0。$L_2$ 二范数约束围成处处光滑的圆周，切点通常落在象限内部并在梯度更新中对全体权重施加乘性收缩因子 $(1 - \eta\lambda)$。
 
+## 异或线性不可分上限与深层表示动机
+
+::: {.并排 left=55%}
 ```python
-def evaluate_classifier(x_data, y_data, w_mat, b_vec):
-    """评估多分类线性模型在给定数据集上的分类准确率。"""
-    dim, num_cls = len(w_mat), len(b_vec)
-    correct = 0
-    for x, y in zip(x_data, y_data):
-        logits = [sum(x[j] * w_mat[j][c] for j in range(dim)) + b_vec[c] for c in range(num_cls)]
-        if max(range(num_cls), key=lambda c: logits[c]) == y:
-            correct += 1
-    return correct / len(y_data)
-
-
 def xor_feature_map(x_pairs, add_interaction=False):
     """保留原始二维特征或附加二次交叉项 x1 * x2 以检验异或数据集的线性可分性。"""
     if not add_interaction:
@@ -124,4 +105,7 @@ def xor_feature_map(x_pairs, add_interaction=False):
     return [[x1, x2, x1 * x2] for x1, x2 in x_pairs]
 ```
 
-单个线性超平面在二维异或四顶点上准确率上限仅为 $75\%$，而手工枚举高维交叉项又面临组合爆炸，由此引出 6.1.2 自动学习多层非线性表示的神经网络。
+单条线性直线切分二维异或四顶点会同时导出 $w_1 + w_2 + 2b < 0$ 与 $w_1 + w_2 + 2b > 0$ 的代数矛盾，原始特征空间分类准确率硬上限仅为 75%。
+
+手工补充交叉项 $x_1 x_2$ 虽能升维线性可分，但在十万维图像上会引发 $O(d^2)$ 组合维数爆炸，由此引出多层可微神经网络端到端自动学习非线性特征表示。
+:::

@@ -1,21 +1,16 @@
 # 优化器
 
-## 本节逻辑脉络与核心问题
+## 病态曲率峡谷与动量滑动阻尼
 
-<!-- 大纲 动量与自适应优化器 -->
+<!-- 大纲 一阶动量与自适应演进 -->
 
-![](fig/roadmap.svg){width=74%}
+![](fig/canyon_momentum.svg){width=64%}
 
-反向传播仅给出局部梯度方向，高维损失面还面临悬殊曲率与采样噪声。本节依次剖析动量与自适应更新、矩阵空间谱白化预条件以及临界批大小与跨规模超参数迁移。
+海森矩阵条件数 $\kappa = \lambda_{\max} / \lambda_{\min} \gg 1$ 将普通梯度下降步长上限压制在 $\eta < 2 / \lambda_{\max}$，导致陡壁方向剧烈锯齿弹跳、平缓谷底每步仅缩减约 $2 / \kappa$。经典动量法通过指数滑动平均抵消正负交替的法向分量，并将同向切向梯度累加放大 $(1 - \beta_1)^{-1}$ 倍，把二次峡谷最优收敛步数压缩至 $O(\sqrt{\kappa})$。
 
-## 病态曲率峡谷中的动量阻尼与自适应轨迹
+## 狭长二次峡谷上的一阶优化器定量对比
 
-![](fig/canyon_trajectories.svg){width=74%}
-
-海森条件数 $\kappa = \lambda_{\max} / \lambda_{\min} \gg 1$ 迫使朴素 SGD 压低步长并在陡壁间弹跳；动量法靠指数滑动平均抵消横向震荡，Adam 则以二阶矩均方根逐轴重缩放抹平曲率差异。
-
-## 狭长二次峡谷上的一阶优化器迭代实现
-
+::: {.并排 left=55%}
 ```python
     for t in range(1, steps + 1):
         px = x - lr * beta1 * mx if method == "nesterov" else x
@@ -34,16 +29,32 @@
             y -= lr * (my / cb1) / (math.sqrt(vy / cb2) + eps)
 ```
 
-在条件数 $\kappa = 100$ 的峡谷迭代 $160$ 步，朴素 SGD 残余损失仍为 $0.15$，而动量法与经 $(1 - \beta^t)$ 偏置校正的 Adam 均深入谷底。
+在条件数 $\kappa = 100$ 的峡谷 $f(x, y) = 0.5 x^2 + 50 y^2$ 上从 $(10, 1)$ 迭代 160 步，普通 SGD 取近临界步长 $0.018$ 后残余损失仍达 $0.150$。
 
-## 解耦权重衰减 AdamW 与单参数 16 字节显存账本
+涅斯捷罗夫前瞻梯度先沿历史惯性滑行至 $\theta_{t-1} - \eta \beta_1 m_{t-1}$ 再求导制动，与经典动量一道在 160 步内将残余损失压低至 $10^{-12}$ 以下。
+:::
 
-![](fig/adamw_memory.svg){width=74%}
+## 高维鞍点随机逃逸与平坦极小值泛化
 
-耦合 $L_2$ 正则会被分母 $\sqrt{\hat{v}_t}$ 稀释导致大梯度参数衰减失灵，AdamW 将比例衰减独立剥离；混合精度下维护单精度主权重与 $m, v$ 状态使每参数占 $16$ 字节（$7\text{B}$ 模型占 $112\text{ GB}$）。
+![](fig/landscape_minima.svg){width=64%}
 
-## 耦合正则与解耦权重衰减的单步更新对比
+高维非凸空间中绝大多数零梯度驻点均为含负曲率主轴的鞍点，小批量随机采样噪声能持续激发负特征值方向扰动并驱动轨迹迅速滑离停滞区。适度的随机梯度噪声温度 $\eta / B$ 还会阻止参数滞留在陡窄的尖锐极小值内，引导模型沉降到对测试分布偏移稳健的宽阔平坦极小盆地。
 
+## 二阶梯度平方统计与 Adam 零偏置校正
+
+![](fig/adaptive_adam.svg){width=64%}
+
+RMSProp 以窗口长度约 $(1 - \beta_2)^{-1}$ 的指数滑动平均取代 AdaGrad 的无界累加，消除非凸长周期训练后期步幅停滞的缺陷。Adam 同时维护一阶与二阶矩并显式除以 $(1 - \beta_1^t)$ 与 $(1 - \beta_2^t)$，校正零初值引发的首步 $3.16$ 倍异常步长放大，按梯度信噪比逐坐标对齐各层更新尺度。
+
+## 解耦权重衰减 AdamW 与 16 字节显存账本
+
+![](fig/adamw_decoupled.svg){width=64%}
+
+将 $L_2$ 正则项混入梯度会被自适应分母 $\sqrt{\hat{v}_t}$ 除掉而使高梯度活跃权重衰减失灵，AdamW 绕开自适应分母直接施加独立比例收缩 $-\eta \lambda \theta_{t-1}$。混合精度训练为防微小步进在 7 位尾数 BF16 上对阶舍入归零，每参数须常驻 12 B 单精度主权重与矩状态，连同半精度权重和梯度共占 16 B（70 亿参数模型静态占 112 GB）。
+
+## 耦合正则稀释与解耦权重衰减单步实现
+
+::: {.并排 left=55%}
 ```python
 def adam_vs_adamw_step(w, grad, m, v, step, lr, wd, decoupled=True,
                        beta1=0.9, beta2=0.999, eps=1e-8):
@@ -58,18 +69,22 @@ def adam_vs_adamw_step(w, grad, m, v, step, lr, wd, decoupled=True,
     return w_new, m_new, v_new
 ```
 
-当 `decoupled=True` 时，仅纯数据损失梯度流入 $m, v$，权重衰减项 `- lr * wd * w` 绕开自适应分母直接施加，令所有参数通道享有均匀相对衰减率。
+当 `decoupled=True` 时，仅纯损失梯度流入 $m, v$，在 $w = 2.0, \eta = 0.01, \lambda = 0.1$ 下高低二阶矩通道均保持恒定 $0.002$ 衰减量，而耦合正则在 $v = 100$ 通道被稀释至 $6 \times 10^{-6}$。
 
-## 从对角缩放到矩阵谱白化预条件的几何演进
+工程配置参数组时，仅对二维及以上线性权重矩阵启用正衰减系数，一维层归一化增益与偏置必须显式设为零衰减。
+:::
 
-<!-- 大纲 预条件与矩阵优化器 -->
+## 矩阵预条件与 Muon 牛顿-舒尔茨谱白化
 
-![](fig/matrix_precond.svg){width=74%}
+<!-- 大纲 矩阵预条件与谱白化 -->
 
-逐元素对角缩放无法解开跨行列旋转耦合；Shampoo 以左右克罗内克因子双侧预条件，Muon 则在谱范数约束下把二维动量矩阵正交化为 $U V^\top$，压平全体奇异值并免存二阶矩。
+![](fig/matrix_muon.svg){width=64%}
 
-## 牛顿—舒尔茨无求逆五次多项式正交化
+逐元素对角缩放把二维权重展平而忽略跨行列协方差耦合，Shampoo 双侧克罗内克因子预条件 $L_t^{-1/4} G_t R_t^{-1/4}$ 虽降至 $O(m^2 + n^2)$ 存储但仍需周期性矩阵求根。Muon 在矩阵谱范数约束下求解最速下降，把二维动量 $M_t = U \Sigma V^\top$ 映射为极分解正交因子 $U V^\top$，将分化奇异值统一拉平至 1 附近以提速稀有特征子空间收敛。
 
+## 五次牛顿-舒尔茨无求逆正交化迭代
+
+::: {.并排 left=55%}
 ```python
 def newton_schulz_orthogonalize(G, steps=5, coeffs=(3.4445, -4.7750, 2.0315), eps=1e-7):
     """利用五次牛顿—舒尔茨无求逆多项式迭代将二维动量矩阵逼近正交白化矩阵。"""
@@ -87,31 +102,28 @@ def newton_schulz_orthogonalize(G, steps=5, coeffs=(3.4445, -4.7750, 2.0315), ep
     return mat_transpose(X) if tall else X
 ```
 
-先按弗罗贝尼乌斯范数将奇异值缩入 $(0, 1]$，再执行 $5$ 步纯半精度矩阵乘多项式迭代即可把分化奇异值统一推至 $1$ 附近，词嵌入层与一维参数仍交由 AdamW 协同更新。
+先按弗罗贝尼乌斯范数将全体奇异值缩入 $(0, 1]$，再执行 5 步纯 BF16 矩阵乘多项式递推，额外算力不足前反向总量的 1% 且省去每参数 4 B 的二阶矩 $v$。
 
-## 临界批大小边界、预热退火与跨宽度超参数迁移
+参数按几何结构分工，Muon 专用于隐藏层稠密二维线性权重，词嵌入表、末端分类头与一维归一化参数仍交由 AdamW 更新。
+:::
 
-<!-- 大纲 批大小与超参数缩放 -->
+## 批量梯度方差折中与数据并行临界批量
 
-![](fig/batch_lr_mup.svg){width=74%}
+<!-- 大纲 批量缩放与超参数迁移 -->
 
-越过临界批大小 $B_{\text{crit}}$ 后梯度噪声已耗尽，继续扩批只空耗算力；预热期保护初期高方差二阶矩，最大更新参数化 $\mu\text{P}$ 按层角色缩放学习率实现窄模型向大模型零样本迁移。
+![](fig/batch_noise_tradeoff.svg){width=64%}
 
-## 预热余弦退火调度与最大更新参数化实现
+适中小批量在按 $\Sigma / B$ 压低采样方差的同时把输入拼成稠密矩阵，充分发挥硬件张量核心吞吐。梯度噪声尺度界定了临界批大小 $B_{\text{crit}} \approx \operatorname{tr}(\Sigma) / \|g\|_2^2$，欠临界区扩批配线性（SGD）或平方根（AdamW）学习率缩放可成比例减少收敛步数，超临界区噪声已耗尽，继续扩批只会令总算力开销倍增。
 
-::: {.并排 left=50%}
-```python
-def warmup_cosine_lr(step, total_steps, lr_max, lr_min, warmup_steps):
-    """计算线性预热衔接余弦退火在第 step 步（从 1 开始计数）的当前学习率。"""
-    if step <= warmup_steps:
-        return lr_max * (step / max(1, warmup_steps))
-    if step >= total_steps:
-        return lr_min
-    progress = (step - warmup_steps) / max(1, total_steps - warmup_steps)
-    cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
-    return lr_min + (lr_max - lr_min) * cosine
-```
+## 线性预热余弦退火日程与全局梯度裁剪
 
+![](fig/warmup_cosine_clip.svg){width=64%}
+
+初期线性预热在低样本阶段限制步幅，防止方差极大的早期二阶矩 $\hat{v}_t$ 制造失控巨步，随后衔接余弦退火平滑压低末期随机稳态振荡半径。在梯度流入优化器前按 $\min(1, c / \|g_t\|_2)$ 执行全局二范数保向裁剪，并配合较短记忆窗口 $\beta_2 = 0.95$，可阻断突发脏数据损失尖峰长期污染二阶矩状态。
+
+## 最大更新参数化跨宽度零样本超参数迁移
+
+::: {.并排 left=55%}
 ```python
 def mup_layer_lrs_and_memory(base_lr, base_width, target_width, num_params, zero_shards=1):
     """按最大更新参数化缩放各层学习率，并核算混合精度 AdamW 单卡静态显存字节数。"""
@@ -125,6 +137,12 @@ def mup_layer_lrs_and_memory(base_lr, base_width, target_width, num_params, zero
     optim_state_bytes = (12 * num_params) // zero_shards
     return lrs, param_and_grad_bytes + optim_state_bytes
 ```
-:::
 
-隐藏线性层与读出层学习率按宽度比 `base_width / target_width` 反比缩放以抵消相干内积放大，配合分布式状态分片可将 $12$ 字节优化器状态均摊至各数据并行卡。
+| 参数层角色 | $\mu\text{P}$ 初始化 | $\mu\text{P}$ 学习率（$m = d / d_0$） |
+|---|---|---|
+| 词嵌入层 | $\sigma_0$ | $\eta_{\text{base}}$ |
+| 隐藏线性层 | $\sigma_0 / \sqrt{m}$ | $\eta_{\text{base}} / m$ |
+| 输出读出层 | $\sigma_0 / m$ | $\eta_{\text{base}} / m$ |
+
+隐藏层与读出层按宽度比 `base_width / target_width` 反比缩放以抵消 $d$ 项相干内积放大，实现从宽度 256 窄模型向宽度 4096（70 亿参数，8 卡 ZeRO 分片后单卡占 $38.5$ GB）的零样本学习率迁移。
+:::
