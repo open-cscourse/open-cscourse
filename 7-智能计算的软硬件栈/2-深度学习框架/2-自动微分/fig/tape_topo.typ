@@ -1,43 +1,50 @@
-// 菱形（多分支）计算图上逆拓扑序反向遍历与梯度累加示意图。
+// 多分支计算图上的后序拓扑排序与逆拓扑序梯度累加
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+
+#canvas(length: 0.78cm, {
   import draw: *
-  let W = 14.0
 
-  // 左侧：菱形计算图
-  rect((0, 0.55), (7.6, 5.15), radius: 0.12, stroke: 0.85pt + ink, fill: grey.lighten(60%))
-  content((3.8, 4.85), anchor: "center", [*多分支计算图（逆拓扑序遍历保障完整累加）*])
+  // 左面板：多分支菱形计算图
+  rect((0.0, 0.0), (10.1, 6.0), radius: 0.16, fill: slate-f, stroke: 0.8pt + slate-s)
+  content((5.05, 5.52), [多分支残差依赖与逆序梯度汇聚])
 
-  unit(draw, (0.4, 2.45), (1.9, 3.25), tiny[*节点 $u$*\ 汇总 $g_1 + g_2$], bg: warn.lighten(90%), c: warn, w: 0.9pt)
-  unit(draw, (3.1, 3.55), (4.6, 4.35), tiny[*节点 $v_1$*\ 贡献 $g_1$], new: true, w: 0.8pt)
-  unit(draw, (3.1, 1.35), (4.6, 2.15), tiny[*节点 $v_2$*\ 贡献 $g_2$], new: true, w: 0.8pt)
-  unit(draw, (5.75, 2.45), (7.25, 3.25), tiny[*损失 $L$*\ $overline(L) = 1$], bg: warn.lighten(90%), c: warn, w: 0.9pt)
+  card(draw, (0.30, 2.25), (2.40, 3.55),
+    [上游子图\ #tiny[$D$ 层祖先节点]],
+    bg: white, c: slate-s)
 
-  // 前向黑线（上方小虚线表示前向方向）与反向红线（实线粗箭头）
-  line((5.75, 3.05), (4.6, 3.85), stroke: 0.9pt + warn, mark: arrow(warn))
-  line((5.75, 2.65), (4.6, 1.85), stroke: 0.9pt + warn, mark: arrow(warn))
-  line((3.1, 3.85), (1.9, 3.05), stroke: 0.9pt + warn, mark: arrow(warn))
-  line((3.1, 1.85), (1.9, 2.65), stroke: 0.9pt + warn, mark: arrow(warn))
+  card(draw, (2.90, 2.25), (5.55, 3.55),
+    [分叉节点 $u$\ #tiny[汇总 $g_1 + g_2$]],
+    bg: green-f, c: green-s)
 
-  content((1.85, 3.85), anchor: "center", tiny(text(fill: warn)[`u.grad += g1`]))
-  content((1.85, 1.80), anchor: "center", tiny(text(fill: warn)[`u.grad += g2`]))
-  content((3.8, 0.88), anchor: "center", tiny[必须等 $v_1$ 与 $v_2$ 全部回传完毕后，才能继续向 $u$ 的上游传播])
+  card(draw, (6.05, 3.85), (7.75, 4.95),
+    [支路 $v_1$\ #tiny[贡献 $g_1$]],
+    bg: blue-f, c: blue-s)
 
-  // 右侧：逆拓扑顺序与常见错误对比
-  rect((8.0, 0.55), (W, 5.15), radius: 0.12, stroke: 0.85pt + accent, fill: accent.lighten(96%))
-  content((11.0, 4.85), anchor: "center", text(fill: accent)[*为何必须先做拓扑排序*])
+  card(draw, (6.05, 0.85), (7.75, 1.95),
+    [支路 $v_2$\ #tiny[贡献 $g_2$]],
+    bg: blue-f, c: blue-s)
 
-  unit(draw, (8.3, 3.15), (13.7, 4.42),
-    tiny[*正确做法（逆拓扑序）*\ 前向拓扑序为 $u -> v_1 -> v_2 -> L$\ 反向按 $L -> v_2 -> v_1 -> u$ 遍历\ 访问 $u$ 时 $g_1$ 与 $g_2$ 均已就绪],
-    bg: white, c: accent, w: 0.8pt)
+  card(draw, (8.20, 2.25), (9.80, 3.55),
+    [损失 $L$\ #tiny[$overline(L) = 1$]],
+    bg: orange-f, c: orange-s)
 
-  unit(draw, (8.3, 1.55), (13.7, 2.82),
-    tiny[*错误做法（朴素递归）*\ 若沿 $L -> v_1 -> u$ 立即展开 $u$ 的上游\ 随后沿 $L -> v_2 -> u$ 又重跑一遍上游\ 导致子图被指数级重复遍历],
-    bg: warn.lighten(93%), c: warn, w: 0.8pt)
+  // 反向梯度箭头（从右向左）
+  line((8.20, 3.25), (7.75, 4.15), stroke: 0.9pt + orange-s, mark: arrow(orange-s))
+  line((8.20, 2.55), (7.75, 1.65), stroke: 0.9pt + orange-s, mark: arrow(orange-s))
+  line((6.05, 4.15), (5.55, 3.25), stroke: 0.9pt + orange-s, mark: arrow(orange-s))
+  line((6.05, 1.65), (5.55, 2.55), stroke: 0.9pt + orange-s, mark: arrow(orange-s))
+  line((2.90, 2.90), (2.40, 2.90), stroke: 0.95pt + green-s, mark: arrow(green-s))
 
-  content((11.0, 1.00), anchor: "center", tiny[每个节点仅在逆拓扑序中处理一次，复杂度严格为 $O(V + E)$])
+  // 右面板：逆拓扑序与朴素递归对比
+  rect((10.45, 0.0), (17.85, 6.0), radius: 0.16, fill: slate-f, stroke: 0.8pt + blue-s)
+  content((14.15, 5.52), text(fill: blue-s)[反向图遍历策略复杂度对比])
 
-  content((W / 2, 0.15), anchor: "center",
-    small[后序深度优先遍历可在线性时间内构造拓扑序，配合梯度累加保证每个节点只反向传播一次])
+  card(draw, (10.75, 3.15), (17.55, 4.95),
+    [逆拓扑序遍历与 `+=` 累加\ #tiny[按 $L -> v_2 -> v_1 -> u$ 收齐后再回传]\ #tiny[每节点仅处理一次，复杂度 $O(V + E)$]],
+    bg: green-f, c: green-s)
+
+  card(draw, (10.75, 0.55), (17.55, 2.45),
+    [朴素深度优先递归（错误）\ #tiny[沿两条支路重复递归上游祖先]\ #tiny[$D$ 个串联残差块触发 $O(2^D)$ 爆炸]],
+    bg: orange-f, c: orange-s)
 })

@@ -1,48 +1,48 @@
-// 标准反向模式（O(L) 激活显存）与激活重计算 / 分段检查点（O(sqrt(L)) 激活显存）对照图。
+// 标准反向全量激活驻留与分段检查点重计算的显存生命周期对比
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+
+#canvas(length: 0.78cm, {
   import draw: *
-  let W = 14.0
 
-  // 上半部分：标准反向模式（保存全部中间激活）
-  rect((0, 3.45), (W, 6.05), radius: 0.12, stroke: 0.85pt + ink, fill: grey.lighten(60%))
-  content((7.0, 5.75), anchor: "center", [*标准反向模式（前向保存全部 $L$ 层中间激活，显存开销 $O(L)$）*])
+  let bw = 1.66
+  let step = 2.13
 
-  let bw = 1.25
-  let step = 1.65
-  for i in range(8) {
-    let x = 0.55 + i * step
-    unit(draw, (x, 4.45), (x + bw, 5.20), tiny[第 #(i + 1) 层\ 保存激活], new: true, w: 0.75pt)
-    if i < 7 {
-      line((x + bw, 4.82), (x + step, 4.82), stroke: 0.75pt + ink, mark: arrow(ink))
-    }
-  }
-  content((7.0, 3.85), anchor: "center", tiny[前向计算完成后所有层的中间激活均驻留显存，反向传播时逐层直接读取并释放（示例取 $L = 8$）])
-
-  // 下半部分：激活重计算（分段检查点，每段仅留边界）
-  rect((0, 0.55), (W, 3.15), radius: 0.12, stroke: 0.85pt + accent, fill: accent.lighten(96%))
-  content((7.0, 2.85), anchor: "center", text(fill: accent)[*激活重计算 / 分段检查点（仅保存段边界检查点，峰值激活显存降至 $O(sqrt(L))$）*])
+  // 上泳道：标准反向模式 O(L) 激活显存
+  rect((0.0, 3.70), (17.6, 6.35), radius: 0.16, fill: slate-f, stroke: 0.8pt + orange-s)
+  content((8.80, 5.90), text(fill: orange-s)[标准反向模式（全量驻留 $L$ 层前向激活，峰值显存 $O(L)$）])
 
   for i in range(8) {
-    let x = 0.55 + i * step
-    let is_ckpt = (i == 0 or i == 3 or i == 6)
-    unit(draw, (x, 1.55), (x + bw, 2.30),
-      tiny(if is_ckpt [*第 #(i + 1) 层*\ 检查点保留] else [第 #(i + 1) 层\ 前向后丢弃]),
-      bg: if is_ckpt { accent.lighten(84%) } else { white },
-      c: if is_ckpt { accent } else { ink.lighten(45%) },
-      w: if is_ckpt { 0.9pt } else { 0.65pt })
+    let x = 0.40 + i * step
+    card(draw, (x, 4.15), (x + bw, 5.35),
+      tiny[层 #(i + 1)\ 常驻显存],
+      bg: orange-f, c: orange-s)
     if i < 7 {
-      line((x + bw, 1.92), (x + step, 1.92), stroke: 0.75pt + ink, mark: arrow(ink))
+      line((x + bw, 4.75), (x + step, 4.75), stroke: 0.8pt + slate-s, mark: arrow(slate-s))
     }
   }
-  // 标示反向进入某一段时从最近检查点局部重算
-  line((0.55 + 3 * step + bw / 2, 1.55), (0.55 + 3 * step + bw / 2, 1.18),
-       (0.55 + 5 * step + bw / 2, 1.18), (0.55 + 5 * step + bw / 2, 1.55),
-       stroke: (paint: warn, thickness: 0.85pt, dash: "dashed"), mark: arrow(warn))
-  content((0.55 + 4 * step + bw / 2, 0.92), anchor: "center",
-    tiny(text(fill: warn)[反向到达本段时，从第 4 层检查点局部重跑前向以重建第 5、6 层激活]))
 
-  content((W / 2, 0.15), anchor: "center",
-    small[64 层网络取段长 8 时，峰值激活缓存从 64 降至 16（降为四分之一），代价仅约为多做一遍前向计算])
+  // 下泳道：分段检查点重计算 O(sqrt(L)) 激活显存
+  rect((0.0, 0.0), (17.6, 3.30), radius: 0.16, fill: slate-f, stroke: 0.8pt + blue-s)
+  content((8.80, 2.86), text(fill: blue-s)[分段检查点重计算（仅驻留段首检查点，峰值显存 $ceil.l L / k ceil.r + k = O(sqrt(L))$）])
+
+  for i in range(8) {
+    let x = 0.40 + i * step
+    let ckpt = (i == 0 or i == 3 or i == 6)
+    card(draw, (x, 1.35), (x + bw, 2.45),
+      tiny(if ckpt [层 #(i + 1)\ 检查点] else [层 #(i + 1)\ 即释放]),
+      bg: if ckpt { blue-f } else { white },
+      c: if ckpt { blue-s } else { slate-s })
+    if i < 7 {
+      line((x + bw, 1.90), (x + step, 1.90), stroke: 0.8pt + slate-s, mark: arrow(slate-s))
+    }
+  }
+
+  // 局部前向重算虚线路径（从层 4 检查点重建层 5、6）
+  let x4 = 0.40 + 3 * step + bw / 2
+  let x6 = 0.40 + 5 * step + bw / 2
+  line((x4, 1.35), (x4, 0.82), (x6, 0.82), (x6, 1.35),
+       stroke: (paint: green-s, thickness: 0.9pt, dash: "dashed"), mark: arrow(green-s))
+  content(((x4 + x6) / 2, 0.42),
+    tiny(text(fill: green-s)[反向进入该区段时从层 4 检查点局部重跑前向以重建层 5、6 激活]))
 })

@@ -1,23 +1,31 @@
-// 本小节所有图共用的配色与版式。蓝色（accent）标出核心机制与新增部分，灰色是基础节点，
-// 红色（warn）标出代价、局限或反向梯度路径。
+// 7.2.2 自动微分配图公共版式与配色定义
 #import "@preview/cetz:0.5.3": canvas, draw
-#let accent = rgb("#0B7285")
+
 #let ink = rgb("#1F2D3A")
-#let warn = rgb("#C92A2A")
-#let grey = luma(235)
+#let blue-s = rgb("#2563eb")
+#let blue-f = rgb("#dbeafe")
+#let orange-s = rgb("#ea580c")
+#let orange-f = rgb("#ffedd5")
+#let green-s = rgb("#16a34a")
+#let green-f = rgb("#dcfce7")
+#let slate-s = rgb("#475569")
+#let slate-f = rgb("#f8fafc")
+
+#let sans = ("Fira Sans", "Noto Sans CJK SC")
+#let mono = ("JetBrains Mono", "Noto Sans Mono CJK SC")
+
 #let base(body) = {
   set page(width: auto, height: auto, margin: 6pt, fill: white)
-  set text(font: ("Fira Sans", "Noto Sans CJK SC"), size: 7.5pt, fill: ink)
+  set text(font: sans, size: 8.5pt, fill: ink, lang: "zh", region: "cn")
+  show raw: set text(font: mono, size: 7.4pt)
   body
 }
-#let arrow(c) = (end: ">", fill: c, scale: 0.6)
-#let small(body) = text(size: 6.5pt, body)
-#let tiny(body) = text(size: 5.8pt, body)
 
-#let unit(draw, a, b, body, new: false, w: 1pt, bg: auto, c: auto) = {
-  import draw: *
-  let line-col = if c != auto { c } else if new { accent } else { ink }
-  rect(a, b, radius: 0.1, stroke: w + line-col,
-    fill: if bg != auto { bg } else if new { accent.lighten(88%) } else { grey })
-  content((a, 50%, b), align(center, body))
+#let small(body) = text(size: 7.6pt, body)
+#let tiny(body) = text(size: 7.0pt, body)
+#let arrow(col) = (end: "stealth", fill: col, scale: 0.70)
+
+#let card(d, a, b, body, bg: white, c: slate-s, w: 0.85pt, r: 0.14) = {
+  d.rect(a, b, radius: r, fill: bg, stroke: w + c)
+  d.content(((a.at(0) + b.at(0)) / 2, (a.at(1) + b.at(1)) / 2), anchor: "center", align(center, body))
 }
