@@ -17,66 +17,66 @@
     // 左：乘法网 -> 核心原语漏斗；右：三层中间表示逐级下降
     for (i, n) in ([框架算子 A], [框架算子 B], [新组合算子]).enumerate() {
       let y = 2.6 - i * 1.1
-      rect((0.0, y), (2.3, y + 0.75), radius: 0.08, stroke: 1pt + ink, fill: luma(244))
-      content((1.15, y + 0.375), text(size: 7.8pt, n))
-      line((2.3, y + 0.375), (3.4, 1.85), stroke: 0.9pt + accent, mark: ma)
+      rect((0.0, y), (2.5, y + 0.75), radius: 0.08, stroke: 1pt + ink, fill: luma(244))
+      content((1.25, y + 0.375), text(size: 7.8pt, n))
+      line((2.5, y + 0.375), (3.4, 1.85), stroke: 0.9pt + accent, mark: ma)
     }
-    rect((3.4, 1.35), (5.5, 2.35), radius: 0.1, stroke: 1.3pt + accent, fill: accent.lighten(84%))
-    content((4.45, 1.85), text(size: 8.2pt, fill: accent)[几十个核心原语])
+    rect((3.4, 1.35), (6.3, 2.35), radius: 0.1, stroke: 1.3pt + accent, fill: accent.lighten(84%))
+    content((4.85, 1.85), text(size: 8.1pt, fill: accent)[几十个核心原语])
 
     let tiers = (
       (2.55, [第一层：图级中间表示], [跨算子融合、静态显存装箱]),
       (1.30, [第二层：循环程序级表示], [计算与调度分离、搜索分块]),
       (0.05, [第三层：硬件块与线程级], [匹配矩阵指令、异步预取流水]),
     )
-    line((5.5, 1.85), (6.5, 2.95), stroke: 1.1pt + accent, mark: ma)
+    line((6.3, 1.85), (7.2, 2.95), stroke: 1.1pt + accent, mark: ma)
     for (idx, (y, t1, t2)) in tiers.enumerate() {
-      rect((6.5, y), (12.8, y + 0.92), radius: 0.09, stroke: 1.1pt + accent,
+      rect((7.2, y), (13.6, y + 0.92), radius: 0.09, stroke: 1.1pt + accent,
         fill: accent.lighten(72% + idx * 8%))
-      content((9.65, y + 0.62), text(size: 8.3pt, t1))
-      content((9.65, y + 0.24), text(size: 7.6pt, t2))
+      content((10.4, y + 0.62), text(size: 8.3pt, t1))
+      content((10.4, y + 0.24), text(size: 7.6pt, t2))
       if idx < 2 {
-        line((9.65, y), (9.65, y - 0.33), stroke: 1.1pt + accent, mark: ma)
+        line((10.4, y), (10.4, y - 0.33), stroke: 1.1pt + accent, mark: ma)
       }
     }
     content((6.4, -0.65), text(size: 8.2pt)[把 $M times K times N$ 的手写核函数乘法网收成加法漏斗，再分三层把高维数学图落到二维矩阵硬件])
   } else if stage == 1 {
     // 具体长度守卫（每步重编译）vs 符号形状不等式守卫（编译一两次）
-    rect((0.0, 1.65), (5.8, 2.85), radius: 0.1, stroke: 1.2pt + bad, fill: bad.lighten(90%))
-    content((2.9, 2.45), text(size: 8.4pt, fill: bad)[写死具体长度：长度 $= 517$])
-    content((2.9, 1.95), text(size: 7.8pt)[解码每步加一，长度变 $518, 519 dots$ 步步重编译])
+    rect((0.0, 1.65), (7.0, 2.85), radius: 0.1, stroke: 1.2pt + bad, fill: bad.lighten(90%))
+    content((3.5, 2.45), text(size: 8.3pt, fill: bad)[写死具体长度：长度 $= 517$])
+    content((3.5, 1.95), text(size: 7.4pt)[每步加一变 $518, 519 dots$ 触发重编译])
 
-    rect((6.8, 1.65), (12.8, 2.85), radius: 0.1, stroke: 1.2pt + accent, fill: accent.lighten(86%))
-    content((9.8, 2.45), text(size: 8.4pt, fill: accent)[提升为符号形状：长度 $= s_0$])
-    content((9.8, 1.95), text(size: 7.8pt)[剥离 $s_0 = 0, 1$ 广播特例，统一守卫 $s_0 >= 2$])
+    rect((7.6, 1.65), (14.8, 2.85), radius: 0.1, stroke: 1.2pt + accent, fill: accent.lighten(86%))
+    content((11.2, 2.45), text(size: 8.3pt, fill: accent)[提升为符号形状：长度 $= s_0$])
+    content((11.2, 1.95), text(size: 7.4pt)[剥离 $s_0 = 0, 1$ 特例，统一守卫 $s_0 >= 2$])
 
-    line((9.8, 1.65), (8.2, 0.85), stroke: 1pt + ink, mark: m)
-    line((9.8, 1.65), (11.3, 0.85), stroke: 1.2pt + accent, mark: ma)
-    rect((6.6, 0.0), (9.5, 0.85), radius: 0.08, stroke: 1pt + ink, fill: luma(244))
-    content((8.05, 0.42), text(size: 7.8pt)[$s_0 = 1$：零步长广播路])
-    rect((9.8, 0.0), (12.8, 0.85), radius: 0.08, stroke: 1.2pt + accent, fill: accent.lighten(78%))
-    content((11.3, 0.42), text(size: 7.8pt)[$s_0 >= 2$：一份通用编译核])
+    line((11.2, 1.65), (9.4, 0.85), stroke: 1pt + ink, mark: m)
+    line((11.2, 1.65), (13.0, 0.85), stroke: 1.2pt + accent, mark: ma)
+    rect((7.5, 0.0), (11.1, 0.85), radius: 0.08, stroke: 1pt + ink, fill: luma(244))
+    content((9.3, 0.42), text(size: 7.5pt)[$s_0 = 1$：零步长广播路])
+    rect((11.4, 0.0), (15.3, 0.85), radius: 0.08, stroke: 1.2pt + accent, fill: accent.lighten(78%))
+    content((13.35, 0.42), text(size: 7.5pt)[$s_0 >= 2$：一份通用编译核])
   } else if stage == 2 {
     // 左：尾声融合 320 MB -> 128 MB；右：跨外部核强行合并成环死锁
-    content((3.1, 2.85), text(size: 8.5pt)[尾声融合省掉三次片外显存往返])
-    rect((0.0, 1.55), (6.2, 2.45), radius: 0.08, stroke: 1.1pt + bad, fill: bad.lighten(90%))
-    content((3.1, 2.0), text(size: 7.9pt, fill: bad)[四次独立核：矩阵乘 + 偏置 + 激活 + 残差 = 读写 320 MB])
-    line((3.1, 1.55), (3.1, 1.05), stroke: 1.2pt + accent, mark: ma)
-    rect((0.0, 0.15), (6.2, 1.05), radius: 0.08, stroke: 1.2pt + accent, fill: accent.lighten(84%))
-    content((3.1, 0.6), text(size: 7.9pt, fill: accent)[片上累加器原地算完后三步：单核只读写 128 MB])
+    content((4.2, 2.85), text(size: 8.5pt)[尾声融合省掉三次片外显存往返])
+    rect((0.0, 1.55), (8.4, 2.45), radius: 0.08, stroke: 1.1pt + bad, fill: bad.lighten(90%))
+    content((4.2, 2.0), text(size: 7.6pt, fill: bad)[四次独立核：矩阵乘 + 偏置 + 激活 + 残差 = 320 MB])
+    line((4.2, 1.55), (4.2, 1.05), stroke: 1.2pt + accent, mark: ma)
+    rect((0.0, 0.15), (8.4, 1.05), radius: 0.08, stroke: 1.2pt + accent, fill: accent.lighten(84%))
+    content((4.2, 0.6), text(size: 7.6pt, fill: accent)[片上累加器原地算完后三步：单核只读写 128 MB])
 
-    content((9.9, 2.85), text(size: 8.5pt)[不能跨越外部核强行融合])
-    rect((7.4, 1.75), (8.9, 2.45), radius: 0.08, stroke: 1pt + accent, fill: accent.lighten(84%))
-    content((8.15, 2.1), text(size: 7.8pt)[激活 A])
-    rect((9.4, 0.85), (11.1, 1.55), radius: 0.08, stroke: 1.1pt + ink, fill: luma(242))
-    content((10.25, 1.2), text(size: 7.8pt)[外部卷积])
-    rect((11.4, 1.75), (12.8, 2.45), radius: 0.08, stroke: 1pt + accent, fill: accent.lighten(84%))
-    content((12.1, 2.1), text(size: 7.8pt)[加法 B])
-    line((8.9, 2.1), (11.4, 2.1), stroke: 0.9pt + ink, mark: m)
-    line((8.5, 1.75), (9.4, 1.2), stroke: 1.1pt + bad, mark: mb)
-    line((11.1, 1.2), (11.8, 1.75), stroke: 1.1pt + bad, mark: mb)
-    rect((7.25, 1.62), (12.95, 2.58), radius: 0.1, stroke: (paint: bad, thickness: 1.2pt, dash: "dashed"))
-    content((10.1, 0.3), text(size: 7.8pt, fill: bad)[合入同一核会与外部卷积互相等待成环])
+    content((12.0, 2.85), text(size: 8.5pt)[不能跨越外部核强行融合])
+    rect((9.2, 1.75), (10.8, 2.45), radius: 0.08, stroke: 1pt + accent, fill: accent.lighten(84%))
+    content((10.0, 2.1), text(size: 7.6pt)[激活 A])
+    rect((11.2, 0.85), (13.1, 1.55), radius: 0.08, stroke: 1.1pt + ink, fill: luma(242))
+    content((12.15, 1.2), text(size: 7.6pt)[外部卷积])
+    rect((13.4, 1.75), (15.0, 2.45), radius: 0.08, stroke: 1pt + accent, fill: accent.lighten(84%))
+    content((14.2, 2.1), text(size: 7.6pt)[加法 B])
+    line((10.8, 2.1), (13.4, 2.1), stroke: 0.9pt + ink, mark: m)
+    line((10.3, 1.75), (11.2, 1.2), stroke: 1.1pt + bad, mark: mb)
+    line((13.1, 1.2), (13.9, 1.75), stroke: 1.1pt + bad, mark: mb)
+    rect((9.05, 1.62), (15.15, 2.58), radius: 0.1, stroke: (paint: bad, thickness: 1.2pt, dash: "dashed"))
+    content((12.1, 0.3), text(size: 7.6pt, fill: bad)[合入同一核会与外部卷积互相等待成环])
   } else if stage == 3 {
     // 静态显存装箱：6 个临时张量独立分配 64 MB vs 按存活区间与体积降序装箱 36 MB
     content((2.2, 3.1), text(size: 8.4pt)[各自独占：峰值 64 MB])
@@ -123,38 +123,38 @@
     content((6.7, 3.55), text(size: 8.4pt)[同一行矩阵乘公式，计算与调度分离后只改分块大小，有效吞吐相差几十倍])
   } else if stage == 5 {
     // 左：最内层 16x16x16 循环子树张量化为一条矩阵指令；右：预取深度与 255 寄存器溢出红线
-    rect((0.0, 0.5), (2.7, 2.3), radius: 0.08, stroke: 1pt + ink, fill: luma(244))
-    content((1.35, 1.65), text(size: 8pt)[最内层三重循环])
-    content((1.35, 1.05), text(size: 7.5pt)[$16 times 16 times 16$ 标量乘加])
-    line((2.7, 1.4), (3.8, 1.4), stroke: 1.3pt + accent, mark: ma)
-    content((3.25, 1.8), text(size: 7.4pt, fill: accent)[张量化])
-    rect((3.8, 0.5), (6.6, 2.3), radius: 0.08, stroke: 1.2pt + accent, fill: accent.lighten(84%))
-    content((5.2, 1.65), text(size: 8.1pt, fill: accent)[单条矩阵硬件指令])
-    content((5.2, 1.05), text(size: 7.5pt)[配 128 位对齐异步搬运])
+    rect((0.0, 0.5), (3.6, 2.3), radius: 0.08, stroke: 1pt + ink, fill: luma(244))
+    content((1.8, 1.65), text(size: 7.9pt)[最内层三重循环])
+    content((1.8, 1.05), text(size: 7.3pt)[$16 times 16 times 16$ 乘加])
+    line((3.6, 1.4), (4.6, 1.4), stroke: 1.3pt + accent, mark: ma)
+    content((4.1, 1.8), text(size: 7.3pt, fill: accent)[张量化])
+    rect((4.6, 0.5), (8.3, 2.3), radius: 0.08, stroke: 1.2pt + accent, fill: accent.lighten(84%))
+    content((6.45, 1.65), text(size: 7.9pt, fill: accent)[单条矩阵硬件指令])
+    content((6.45, 1.05), text(size: 7.3pt)[128 位对齐异步搬运])
 
-    rect((7.5, 0.5), (13.0, 2.3), radius: 0.08, stroke: 1.1pt + ink, fill: luma(247))
-    content((10.25, 1.92), text(size: 8.1pt)[多级预取受单线程寄存器硬上限约束])
-    rect((7.8, 1.1), (10.3, 1.5), stroke: 0.9pt + accent, fill: accent.lighten(75%))
-    content((9.05, 1.3), text(size: 7.3pt)[适度预取：掩盖访存延迟])
-    rect((10.5, 1.1), (12.7, 1.5), stroke: 0.9pt + bad, fill: bad.lighten(85%))
-    content((11.6, 1.3), text(size: 7.3pt, fill: bad)[$> 255$：溢出回片外])
-    content((10.25, 0.75), text(size: 7.4pt)[寄存器占太多还会压低同核驻留线程束数目])
+    rect((8.8, 0.45), (15.8, 2.35), radius: 0.08, stroke: 1.1pt + ink, fill: luma(247))
+    content((12.3, 1.98), text(size: 7.9pt)[多级预取受单线程寄存器上限约束])
+    rect((9.05, 1.08), (12.75, 1.58), stroke: 0.9pt + accent, fill: accent.lighten(75%))
+    content((10.9, 1.33), text(size: 7.1pt)[适度预取：掩盖延迟])
+    rect((12.95, 1.08), (15.55, 1.58), stroke: 0.9pt + bad, fill: bad.lighten(85%))
+    content((14.25, 1.33), text(size: 7.1pt, fill: bad)[$> 255$：片外溢出])
+    content((12.3, 0.72), text(size: 7.2pt)[占太多寄存器还会压低同核驻留线程束])
   } else if stage == 6 {
     // 厂商算子库 vs 全融合生成的反转点 + 编译器与专用手写核函数的分工边界
-    rect((0.0, 1.45), (6.1, 2.65), radius: 0.09, stroke: 1.2pt + ink, fill: luma(244))
-    content((3.05, 2.25), text(size: 8.3pt)[大收缩维（算力占大头）])
-    content((3.05, 1.75), text(size: 7.7pt)[调厂商精调矩阵库 + 独立尾声核更快])
+    rect((0.0, 1.45), (7.3, 2.65), radius: 0.09, stroke: 1.2pt + ink, fill: luma(244))
+    content((3.65, 2.25), text(size: 8.2pt)[大收缩维（算力占大头）])
+    content((3.65, 1.75), text(size: 7.5pt)[调厂商精调矩阵库 + 独立尾声核更快])
 
-    rect((6.7, 1.45), (12.8, 2.65), radius: 0.09, stroke: 1.2pt + accent, fill: accent.lighten(84%))
-    content((9.75, 2.25), text(size: 8.3pt, fill: accent)[窄收缩维（显存往返占大头）])
-    content((9.75, 1.75), text(size: 7.7pt)[编译器生成全融合核省掉一次读写反超])
+    rect((7.8, 1.45), (15.6, 2.65), radius: 0.09, stroke: 1.2pt + accent, fill: accent.lighten(84%))
+    content((11.7, 2.25), text(size: 8.2pt, fill: accent)[窄收缩维（显存往返占大头）])
+    content((11.7, 1.75), text(size: 7.5pt)[编译器生成全融合核省掉一次读写反超])
 
-    rect((0.0, -0.15), (6.1, 0.95), radius: 0.09, stroke: 1.1pt + accent, fill: accent.lighten(88%))
-    content((3.05, 0.6), text(size: 8.1pt, fill: accent)[通用编译器包揽：规整访存受限算子链])
-    content((3.05, 0.12), text(size: 7.5pt)[门控激活、位置编码、层归一化与显存装箱])
+    rect((0.0, -0.15), (7.3, 0.95), radius: 0.09, stroke: 1.1pt + accent, fill: accent.lighten(88%))
+    content((3.65, 0.6), text(size: 8.0pt, fill: accent)[通用编译器包揽：规整访存受限链])
+    content((3.65, 0.12), text(size: 7.3pt)[门控激活、位置编码、层归一化与显存装箱])
 
-    rect((6.7, -0.15), (12.8, 0.95), radius: 0.09, stroke: 1.1pt + bad, fill: bad.lighten(90%))
-    content((9.75, 0.6), text(size: 8.1pt, fill: bad)[交回专用核函数：打破静态循环假设])
-    content((9.75, 0.12), text(size: 7.5pt)[在线重缩放注意力、运行时页表寻址、动态专家路由])
+    rect((7.8, -0.15), (15.6, 0.95), radius: 0.09, stroke: 1.1pt + bad, fill: bad.lighten(90%))
+    content((11.7, 0.6), text(size: 8.0pt, fill: bad)[交回专用核函数：打破静态循环假设])
+    content((11.7, 0.12), text(size: 7.3pt)[在线重缩放注意力、页表寻址、动态专家路由])
   }
 })
