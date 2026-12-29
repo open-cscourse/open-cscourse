@@ -1,53 +1,45 @@
-// 7.4.3 多通道二维卷积张量维度关系与等价托普利茨稀疏矩阵表示。
+// 7.4.3 二维滑动互相关与双层分块托普利茨稀疏矩阵乘法的代数等价结构。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
 
-  // 左面板
-  rect((0, 0), (6.85, 5.55), radius: 0.12, fill: grey.lighten(45%), stroke: 0.75pt + ink)
-  content((3.42, 5.22), anchor: "center", [*多通道二维互相关与滑动感受野*])
+  // 左卡片：二维滑动感受野与权重共享
+  rect((0, 0), (7.80, 5.60), radius: 0.14, fill: slt_bg, stroke: 0.8pt + slt_s)
+  content((3.90, 5.14), anchor: "center", small[*二维滑动互相关与空间权重共享*])
 
-  // 输入特征图（带虚线零填充外框）
-  rect((0.25, 2.08), (2.05, 3.88), stroke: (paint: ink.lighten(35%), thickness: 0.7pt, dash: "dashed"), fill: white)
-  rect((0.47, 2.30), (1.83, 3.66), stroke: 0.8pt + ink, fill: accent.lighten(92%))
-  // 两个重叠滑动窗口示意
-  rect((0.47, 2.88), (1.25, 3.66), stroke: 1.0pt + accent, fill: accent.lighten(72%))
-  rect((0.79, 2.88), (1.57, 3.66), stroke: (paint: warn, thickness: 0.9pt, dash: "densely-dashed"), fill: none)
-  content((1.15, 4.42), anchor: "center", align(center, tiny[*输入特征图 $X$* \ $(N, C_"in", H, W)$]))
-  content((1.15, 1.76), anchor: "center", tiny[虚线外框为零填充 $p$])
+  // 3x3 输入特征图（带虚线零填充外框）
+  rect((0.30, 1.55), (2.60, 3.85), stroke: (paint: slt_s, thickness: 0.7pt, dash: "dashed"), fill: white)
+  rect((0.56, 1.81), (2.34, 3.59), stroke: 0.8pt + ink, fill: blue_bg)
+  // 两个重叠 2x2 滑动窗口
+  rect((0.56, 2.40), (1.75, 3.59), stroke: 1.0pt + blue_s, fill: none)
+  rect((1.15, 2.40), (2.34, 3.59), stroke: (paint: org_s, thickness: 0.95pt, dash: "densely-dashed"), fill: none)
+  content((1.45, 4.28), anchor: "center", tiny[输入特征图 $X$])
+  content((1.45, 1.15), anchor: "center", tiny[虚线框为零填充 $p$])
 
-  content((2.24, 2.98), anchor: "center", [*$*$*])
+  content((2.85, 2.70), anchor: "center", small[$*$])
 
-  // 卷积核组
-  unit(draw, (2.48, 2.20), (4.48, 3.76),
-    tiny[*卷积核权重 $W$* \ $C_"out" times C_"in"$ \ $times K_H times K_W$ \ 跨空间位置共享],
-    new: true, w: 0.85pt)
+  unit(draw, (3.12, 1.80), (5.08, 3.60),
+    tiny[*滤波器 $W$* \ $K_H times K_W$ \ 跨位置共享],
+    bg: blue_bg, c: blue_s, w: 0.85pt)
 
-  line((4.52, 2.98), (4.88, 2.98), stroke: 0.85pt + ink, mark: arrow(ink))
+  line((5.14, 2.70), (5.48, 2.70), stroke: 0.85pt + ink, mark: arrow(ink))
 
-  // 输出特征图
-  unit(draw, (4.92, 2.25), (6.60, 3.72),
-    tiny[*输出特征图 $Y$* \ $N times C_"out"$ \ $times H_"out" times W_"out"$],
-    bg: okc.lighten(90%), c: okc, w: 0.85pt)
+  unit(draw, (5.54, 1.90), (7.54, 3.50),
+    tiny[*输出 $Y$* \ $H_"out" times W_"out"$],
+    bg: grn_bg, c: grn_s, w: 0.85pt)
 
-  unit(draw, (0.25, 0.22), (6.60, 1.38),
-    tiny[*朴素七重循环瓶颈*\
-      相邻窗口重叠元素在空间上跨行跳跃，缓存复用差\
-      浅层网络 $C_"in" = 3$ 时通道维极短，无法对齐张量指令宽度],
-    bg: warn.lighten(93%), c: warn, w: 0.75pt)
+  content((3.90, 0.48), anchor: "center", tiny(text(fill: slt_s)[相邻窗口重叠，同一组权重遍历全平面]))
 
-  // 右面板
-  rect((7.35, 0), (14.20, 5.55), radius: 0.12, fill: grey.lighten(45%), stroke: 0.75pt + ink)
-  content((10.77, 5.22), anchor: "center", [*等价托普利茨分块矩阵与展平向量乘*])
+  // 右卡片：双层分块托普利茨稀疏矩阵乘法
+  rect((8.20, 0), (17.50, 5.60), radius: 0.14, fill: slt_bg, stroke: 0.8pt + blue_s)
+  content((12.85, 5.14), anchor: "center", small(text(fill: blue_s)[*双层分块托普利茨矩阵乘 $"vec"(Y) = T(W)"vec"(X)$*]))
 
-  content((10.77, 4.65), anchor: "center", tiny[以 $3 times 3$ 单通道输入经无填充 $2 times 2$ 核生成 $2 times 2$ 输出为例])
-
-  // 绘制 4x9 托普利茨稀疏矩阵示意
-  let ox = 7.72
-  let oy = 2.35
-  let cw = 0.42
-  let ch = 0.44
+  // 4x9 托普利茨矩阵（3x3 输入与 2x2 核 -> 2x2 输出）
+  let ox = 8.50
+  let oy = 1.92
+  let cw = 0.59
+  let ch = 0.58
   let rows = (
     ("w0", "w1", "0", "w2", "w3", "0", "0", "0", "0"),
     ("0", "w0", "w1", "0", "w2", "w3", "0", "0", "0"),
@@ -61,29 +53,25 @@
       let y0 = oy + (3 - r) * ch
       let is_nz = val != "0"
       rect((x0, y0), (x0 + cw, y0 + ch),
-        fill: if is_nz { accent.lighten(82%) } else { white },
-        stroke: 0.5pt + ink.lighten(30%))
+        fill: if is_nz { blue_bg } else { white },
+        stroke: 0.5pt + slt_s)
       content((x0 + cw / 2, y0 + ch / 2), anchor: "center",
-        tiny(if is_nz { text(fill: accent)[*#val*] } else { text(fill: ink.lighten(45%))[0] }))
+        tiny(if is_nz { text(fill: blue_s)[#val] } else { text(fill: slt_s)[0] }))
     }
   }
-  content((ox + 4.5 * cw, 2.00), anchor: "center", tiny[托普利茨矩阵 $T(W) in RR^(4 times 9)$（行间平移）])
+  content((ox + 4.5 * cw, 1.48), anchor: "center", tiny[稀疏矩阵 $T(W) in RR^(4 times 9)$（对角权重平移）])
 
-  content((11.73, 3.23), anchor: "center", [*$dot$*])
+  content((14.12, 3.08), anchor: "center", small[$dot$])
 
-  unit(draw, (11.98, 2.15), (12.72, 4.30),
+  unit(draw, (14.42, 1.72), (15.48, 4.44),
     tiny[$x_0$ \ $x_1$ \ $dots.v$ \ $x_8$],
-    new: false, w: 0.75pt)
+    bg: white, c: slt_s, w: 0.75pt)
 
-  content((12.96, 3.23), anchor: "center", [*$=$*])
+  content((15.78, 3.08), anchor: "center", small[$=$])
 
-  unit(draw, (13.20, 2.45), (13.94, 4.00),
+  unit(draw, (16.08, 2.04), (17.16, 4.12),
     tiny[$y_0$ \ $y_1$ \ $y_2$ \ $y_3$],
-    bg: okc.lighten(90%), c: okc, w: 0.75pt)
+    bg: grn_bg, c: grn_s, w: 0.8pt)
 
-  unit(draw, (7.60, 0.22), (13.95, 1.38),
-    tiny[*代数等价启示与直接构造缺陷*\
-      线性卷积等价于矩阵乘，但直接构造 $T(W)$ 含大量零元素\
-      工程上改为重组输入窗口或片上换算坐标以转成稠密矩阵乘],
-    new: true, w: 0.75pt)
+  content((12.85, 0.48), anchor: "center", tiny(text(fill: org_s)[直接构造 $T(W)$ 含海量结构零，工程上改作稠密窗口重组]))
 })

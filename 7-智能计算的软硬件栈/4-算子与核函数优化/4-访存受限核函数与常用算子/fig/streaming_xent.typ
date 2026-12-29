@@ -1,45 +1,28 @@
-// 大词表全量对数几率显存爆炸对比分块流式在线交叉熵与反向轻量重算数据流。
+// 大词表全量对数几率实例化对比分块流式在线交叉熵与反向轻量重算。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  let W = 14.20
 
-  // 左半栏：全量对数几率矩阵落地 HBM 爆炸
-  unit(draw, (0, 0.10), (6.55, 5.75), [], bg: warn.lighten(95%), c: warn, w: 0.8pt)
-  content((3.28, 5.44), anchor: "center", small(text(fill: warn)[*朴素全词表实例化（显存峰值激增）*]))
+  // 左栏：朴素全词表实例化
+  content((4.15, 7.45), anchor: "center", text(fill: org_s)[朴素全词表实例化（峰值逾 15.6 GiB）])
+  box_node(draw, (0.25, 5.45), (8.05, 6.95),
+    small[隐状态 $H$ ($32768 times 4096$)\ 乘全词表权重 $W^top$ ($V = 128256$)], tone: "orange", bg: white)
+  line((4.15, 5.45), (4.15, 4.75), stroke: 0.85pt + org_s, mark: arrow(org_s))
+  box_node(draw, (0.25, 2.55), (8.05, 4.72),
+    small[HBM 落地全量对数几率 $Z$ ($15.66$ GiB)\ 反向缓存概率矩阵 $P$ 再占 $15.66$ GiB], tone: "orange")
+  line((4.15, 2.55), (4.15, 1.85), stroke: 0.85pt + org_s, mark: arrow(org_s))
+  box_node(draw, (0.25, 0.25), (8.05, 1.82),
+    small[巨量中间张量冲刷 HBM，极易触发显存溢出], tone: "orange", bg: white)
 
-  unit(draw, (0.35, 4.25), (6.20, 5.10),
-    tiny[隐状态 $H$（$32768 times 4096$） \ 乘完整词表投影权重 $W^T$（词表 $V$ 达 $128256$）], bg: white, c: warn)
-  line((3.28, 4.25), (3.28, 3.82), stroke: 0.75pt + warn, mark: arrow(warn))
-
-  unit(draw, (0.35, 2.32), (6.20, 3.80),
-    tiny[*片外 HBM 落地全量对数几率张量 $Z$* \
-      形状 $32768 times 128256$，单张量占约 $15.7 thin "GiB"$ \
-      反向若保存全量概率矩阵 $P$ 再耗约 $15.7 thin "GiB"$], bg: warn.lighten(84%), c: warn, w: 0.9pt)
-  line((3.28, 2.32), (3.28, 1.90), stroke: 0.75pt + warn, mark: arrow(warn))
-
-  unit(draw, (0.35, 0.38), (6.20, 1.88),
-    tiny[独立启动 Softmax 与负对数似然核函数 \
-      数十吉字节中间数据冲刷片外显存总线 \
-      极易在模型输出头直接触发显存溢出], bg: white, c: warn)
-
-  // 右半栏：分块流式在线交叉熵与梯度同步累积
-  unit(draw, (6.90, 0.10), (W, 5.75), [], bg: accent.lighten(94%), c: accent, w: 0.85pt)
-  content((10.55, 5.44), anchor: "center", small(text(fill: accent)[*词表分块流式在线交叉熵（零巨型中间张量）*]))
-
-  unit(draw, (7.25, 4.25), (13.85, 5.10),
-    tiny[沿词表维切成子块 $B_V$（如 $2048$ 或 $4096$） \ 流式加载当前词表权重子块 $W_c$], bg: white, c: accent)
-  line((10.55, 4.25), (10.55, 3.82), stroke: 0.8pt + accent, mark: arrow(accent))
-
-  unit(draw, (7.25, 2.32), (13.85, 3.80),
-    tiny[*片上局部对数几率块 $Z_c$ 与在线统计量递推* \
-      更新全局上界 $m'$，按 $exp(m - m')$ 修正分母 $d'$ \
-      同步重缩放累积加权权重和求梯度，用毕即弃 $Z_c$], new: true)
-  line((10.55, 2.32), (10.55, 1.90), stroke: 0.8pt + accent, mark: arrow(accent))
-
-  unit(draw, (7.25, 0.38), (13.85, 1.88),
-    tiny[*显存与反向核函数收益* \
-      峰值缓冲区从十余吉字节骤降至兆字节级 \
-      反向核函数片上重算轻量指数与门控以省带宽], bg: okc.lighten(88%), c: okc)
+  // 右栏：词表分块流式在线交叉熵
+  content((13.40, 7.45), anchor: "center", text(fill: blue_s)[词表分块流式交叉熵（兆字节缓冲）])
+  box_node(draw, (9.25, 5.45), (17.55, 6.95),
+    small[词表维切片 $B_V = 4096$，流式加载子块 $W_c$], tone: "blue", bg: white)
+  line((13.40, 5.45), (13.40, 4.75), stroke: 0.85pt + blue_s, mark: arrow(blue_s))
+  box_node(draw, (9.25, 2.55), (17.55, 4.72),
+    small[片上求局部 $Z_c$ 并更新上界 $m'$\ 按 $exp(m - m')$ 重缩放分母 $d'$ 与梯度和], tone: "blue")
+  line((13.40, 2.55), (13.40, 1.85), stroke: 0.85pt + grn_s, mark: arrow(grn_s))
+  box_node(draw, (9.25, 0.25), (17.55, 1.82),
+    small[局部块用毕即弃，反向片上轻量重算省带宽], tone: "green")
 })

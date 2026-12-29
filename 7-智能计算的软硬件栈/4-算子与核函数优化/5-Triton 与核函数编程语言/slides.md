@@ -1,20 +1,15 @@
 # Triton 与核函数编程语言
 
-## 本节逻辑脉络与核心问题
-
+## 线程级 SIMT 与块级 SPMD 的职责切分
 <!-- 大纲 块级执行模型与编译下降 -->
 
-![](fig/roadmap.svg){width=74%}
+![](fig/block_spmd_mask.svg){width=64%}
 
-手写线程级核函数跨平台成本高昂，高层框架逐算子下发又受困于显存往返。本节依次剖析块级执行与编译下降、自动调优与分层排错、块语言生态对比以及智能体闭环核函数生成。
+- 线程级单指令多线程模型要求开发者显式换算标量线程坐标、编排共享内存无冲突步长并手工插入同步屏障，跨硬件代际迁移成本极高。
+- Triton 确立块级单程序多数据模型，每个程序实例直接以多维张量分块为运算原语，并借助布尔掩码拦截非整除尾块的越界读写。
+- 块内硬件线程束切分、片上共享内存暂存与线程同步屏障全部移交给编译器后端自动推导生成。
 
-## 线程级 SIMT 与块级 SPMD 的职责切分
-
-![](fig/block_model.svg){width=76%}
-
-线程级编程要求开发者显式操控标量线程坐标、共享内存排布与同步屏障；Triton 确立块级单程序多数据模型，以多维小张量块为原语，将块内线程束切分、片上暂存与屏障同步移交给编译器自动推导。
-
-## 块级寻址掩码与片上融合归约核函数
+## 边界掩码向量加法与片上融合行级 Softmax
 
 ::: {.并排 left=50%}
 ```python
@@ -45,16 +40,60 @@ def fused_row_softmax_kernel(x_buf, out_buf, n_cols, block_size, row_pid):
 ```
 :::
 
-每个程序实例按 `pid` 构造整块偏移并用 `mask` 保护非整除尾块；融合行 Softmax 将越界填充设为 `-inf` 并在片上一次完成归约，省去多次片外显存读写。
+每个程序实例按 `pid` 构造整块偏移并用 `mask` 保护尾块；融合行级 Softmax 将越界填充值设为负无穷大单位元，在片上寄存器内一次完成归约，省去多次片外显存往返。
 
-## 从 TTIR 到 TTGIR 的布局映射与矩阵指令生成
+## 二维分块矩阵乘法与编译期常量特化
 
-![](fig/ttir_ttgir.svg){width=76%}
+::: {.并排 left=56%}
+```python
+def matmul_block_kernel(a_buf, b_buf, c_buf, M, N, K, pid_m, pid_n, BM, BN, BK):
+    """计算输出矩阵中坐标为 (pid_m, pid_n)、尺寸为 BM x BN 的单个输出分块。"""
+    offs_m = [pid_m * BM + i for i in range(BM)]
+    offs_n = [pid_n * BN + j for j in range(BN)]
+    acc = [[0.0 for _ in range(BN)] for _ in range(BM)]
+    for k0 in range(0, K, BK):
+        offs_k = [k0 + p for p in range(BK)]
+        a_tile = [
+            [a_buf[m * K + k] if (m < M and k < K) else 0.0 for k in offs_k]
+            for m in offs_m
+        ]
+        b_tile = [
+            [b_buf[k * N + n] if (k < K and n < N) else 0.0 for n in offs_n]
+            for k in offs_k
+        ]
+        for i in range(BM):
+            for j in range(BN):
+                acc[i][j] += sum(a_tile[i][p] * b_tile[p][j] for p in range(BK))
+    for i, m in enumerate(offs_m):
+        for j, n in enumerate(offs_n):
+            if m < M and n < N:
+                c_buf[m * N + n] = acc[i][j]
+```
 
-编译器先在高层 TTIR 完成与硬件线程无关的块级优化，再下降至 TTGIR 附加 `#blocked` 合并访存、`#shared` 异或无冲突暂存与 `#mma` 矩阵单元片段等布局属性，并消除兼容算子间的冗余共享内存往返。
+- 二维启动网格中的实例 `(pid_m, pid_n)` 在寄存器中维护累加块 `acc`，沿归约维 $K$ 分块循环乘加后一次性写回显存。
+- 工程核函数常对块坐标做分组重编号，令相邻实例集中访问局部输出区以提高二级缓存命中率。
+- 分块尺寸须声明为编译期常量 `tl.constexpr`，以便即时编译器静态分配寄存器、展开定长循环并裁剪死分支。
+:::
 
-## 共享内存异或重排消除存储体冲突
+## 从 TTIR 到 TTGIR 的编译下降与布局流转
 
+![](fig/ttir_ttgir_pipeline.svg){width=64%}
+
+- 高层块级中间表示 TTIR 独立于具体硬件线程数，负责完成静态循环展开、步长连续性分析与首地址对齐识别。
+- 设备级布局中间表示 TTGIR 在块张量类型上附加分布式布局编码，依次衔接 `#blocked` 合并加载、`#shared` 片上暂存与 `#mma` 矩阵单元寄存器片段。
+- 布局兼容的后继逐元素算子可直接原地沿用 `#mma` 寄存器片段完成计算，消除中途落回共享内存的冗余往返。
+
+## 共享内存异或重排消除 32 路存储体冲突
+
+![](fig/swizzle_bank_conflict.svg){width=64%}
+
+- 朴素行优先存放行步长为 32 的分块时，单条线程束同拍读取第 0 列的不同行会全部挤入第 0 号存储体，迫使硬件串行阻塞 32 拍。
+- TTGIR 的 `#shared` 布局将逻辑坐标 `(row, col)` 映射至物理列 `col ^ (row % 32)`，无需额外消耗片上存储空间。
+- 异或双射性质保证按行写入与按列读取均一对一均匀散落至 32 个独立存储体，实现单拍零冲突并行访问。
+
+## 共享内存列读取冲突路数的定量核算
+
+::: {.并排 left=55%}
 ```python
 def shared_bank_conflicts(num_lanes, row_stride, use_swizzle=False, num_banks=32):
     """统计单条线程束按列读取二维共享内存第 0 列时落入同一存储体的最大冲突路数。"""
@@ -69,34 +108,76 @@ def shared_bank_conflicts(num_lanes, row_stride, use_swizzle=False, num_banks=32
     return max(bank_hits.values())
 ```
 
-朴素行优先排布下，单条线程束按列读取行步长为 `32` 的共享内存分块会全部落入第 `0` 号存储体造成 `32` 路串行冲突；TTGIR 的 `#shared` 布局施加异或重排 `col ^ (row % 32)` 后，无需额外空间即可降至 `1` 路无冲突访问。
+- 未开启异或重排时，32 条线程计算的字地址模 32 全部等于 0，最大冲突路数高达 32 路。
+- 开启 `use_swizzle=True` 后，第 `row` 行逻辑第 0 列映射至物理第 `row` 列，最大冲突路数即刻降至理想的 1 路。
+:::
 
-## 自动调优资源约束与四级分层排错阶梯
-
+## 多级软件流水缓冲与单核片上存储边界
 <!-- 大纲 自动调优、排错与跨平台移植 -->
 
-![](fig/autotune_pipeline.svg){width=75%}
+![](fig/sram_pipeline_stages.svg){width=64%}
 
-自动调优须先按片上容量硬边界 $S_{\text{SRAM}} = \text{num\_stages} \times (B_M B_K + B_K B_N) \times \text{elem\_bytes}$ 剔除超限分块，再实测平衡复用率、并发度与预取深度；并发核函数排错则遵循从静态断言到多形状梯度核验的四级阶梯。
+- 多级软件流水按 `num_stages` 在共享内存中开辟环形缓冲槽，令显存异步预取与矩阵计算重叠执行以隐藏长访存延迟。
+- 片上共享内存字节需求满足 $S_{\text{SRAM}} = \text{num\_stages} \times (B_M B_K + B_K B_N) \times \text{elem\_bytes}$，超出单核物理上限的配置必须在调优前剔除。
+- 即时编译按类型、16 字节对齐与常量拼装缓存键，线上变长推理须对动态序列长度分桶取整以防频繁触发重测速。
 
-## 块操作语言核心抽象与三类生态定位对比
+## 自动调优候选过滤与吞吐评分实现
 
+::: {.并排 left=56%}
+```python
+def filter_and_score_configs(M, N, K, candidates, sram_limit_bytes=98304, elem_bytes=2):
+    """过滤超出硬件片上共享内存上限的非法分块配置，并估算有效吞吐评分。"""
+    valid = []
+    for cfg in candidates:
+        bm, bn, bk = cfg["BM"], cfg["BN"], cfg["BK"]
+        stages = cfg["num_stages"]
+        sram_need = stages * (bm * bk + bk * bn) * elem_bytes
+        if sram_need > sram_limit_bytes:
+            continue
+        tiles_m = math.ceil(M / bm)
+        tiles_n = math.ceil(N / bn)
+        fill_ratio = (M * N) / (tiles_m * bm * tiles_n * bn)
+        arithmetic_intensity = (2.0 * bm * bn * bk) / ((bm * bk + bk * bn) * elem_bytes)
+        pipeline_gain = 1.0 + 0.12 * min(stages - 1, 3)
+        score = arithmetic_intensity * fill_ratio * pipeline_gain
+        valid.append((round(score, 3), sram_need, cfg))
+    valid.sort(key=lambda item: item[0], reverse=True)
+    return valid
+```
+
+- 在 96 KiB 单核上限与半精度条件下，$256 \times 256 \times 64$ 四级流水需 256 KiB 片上空间，在过滤阶段即被直接淘汰。
+- $128 \times 128 \times 32$ 三级流水恰好占用 48 KiB，兼顾高算术强度、网格填充效率与单核多实例并发驻留。
+:::
+
+## 四级分层排错阶梯与跨加速器移植要点
+
+![](fig/debug_ladder.svg){width=64%}
+
+- 并发核函数排错由浅入深推进，前端静态断言零开销拦截非法常量，主机解释模式单步核查偏移与掩码下标。
+- 设备端复杂融合算子先用一级语句统计摘要锁定异常首现语句，再仅对该窄区间开启二级通道转储，最后以质数边角形状与有限差分核验梯度。
+- 跨异构加速器移植须动态查询目标芯片片上容量、执行束宽度、矩阵单元原生精度及连续 DMA 搬运对齐约束。
+
+## 块操作式语言核心抽象与三类生态定位
 <!-- 大纲 块操作语言抽象与生态对比 -->
 
-![](fig/lang_spectrum.svg){width=75%}
+![](fig/tile_lang_spectrum.svg){width=64%}
 
-块操作式语言建立在分层存储作用域、组合布局（分片、复制、偏移、异或重排）与块级一致控制流集体同步之上；全自动 Triton、显式层次化 TileLang 与底层指令级语言在现代算子栈中分层互补。
+- 块操作式语言建立在分层存储作用域与子字节打包类型、分片复制偏移异或组合布局代数，以及块级一致控制流集体同步约束之上。
+- 逐元素差异选择须采用掩码或三元选择原语 `tl.where` 表达，防止块内线程分支发散引发隐式同步屏障死锁。
+- 全自动 Triton 高效覆盖编译器融合与长尾原型，显式块语言 TileLang 精细掌控复杂多缓冲流水，底层指令语言坐镇超高频基础算子库。
 
-## 智能体与大模型核函数生成的隔离测评闭环
-
+## 智能体核函数生成的独占隔离测评闭环
 <!-- 大纲 智能体辅助与大模型生成核函数 -->
 
-![](fig/agent_loop.svg){width=78%}
+![](fig/agent_eval_loop.svg){width=64%}
 
-单轮生成核函数极易遭遇越界、超限或性能退化；有效框架依托子进程沙箱与物理加速卡租约独占的测评服务器消除崩溃污染与并发测速噪声，把报错与剖析瓶颈结构化回传以驱动多轮进化搜索。
+- 单轮大模型生成极易遭遇片上超限或静默越界，实用系统均依托领域知识库检索与真机剖析反馈构建多轮进化搜索闭环。
+- 独占隔离测评服务器通过子进程沙箱与超时熔断隔离非法访存崩溃，并借单卡独占租约锁、锁频与缓存冲刷消除并发计时噪声。
+- 编译报错行、首个超差元素坐标及寄存器溢出或带宽瓶颈被提炼为结构化诊断摘要，驱动岛屿或树搜索持续演进。
 
-## 反作弊核验防线与公开基准联合指标
+## 反作弊双重审查与公开基准联合评价指标
 
+::: {.并排 left=56%}
 ```python
 def evaluate_generated_kernel(candidate_fn, ref_fn, test_inputs, baseline_ms, cand_ms,
                               uses_forbidden_call=False, speedup_p=1.0, tol=1e-5):
@@ -115,4 +196,6 @@ def evaluate_generated_kernel(candidate_fn, ref_fn, test_inputs, baseline_ms, ca
     return {"correct": True, "speedup": round(speedup, 3), "fast_p": speedup > speedup_p, "reason": "ok"}
 ```
 
-审查器先解析语法树静态拦截违规调用现成算子库，再以随机地址与非整除形状动态拦截缓存复用和漏写掩码投机，最后按 $\text{fast}_p$ 联合指标判定是否入库。
+- 静态防线解析抽象语法树拦截违规调用现成算子库与全局缓存，动态防线以随机显存地址和质数非整除形状排查缓存投机与漏写掩码。
+- KernelBench 等公开基准采用联合指标 $\text{fast}_p$，同时考核全测试集数值正确率与超越基线 $p$ 倍的真实加速比例，达标后经语法树拆解自动入库。
+:::

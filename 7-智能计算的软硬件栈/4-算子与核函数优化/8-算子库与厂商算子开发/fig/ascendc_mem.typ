@@ -1,93 +1,103 @@
-// 7.4.8 达芬奇 AI Core 物理存储层次与 Ascend C 张量、逻辑位置 TPosition 及队列映射。
+// 7.4.8 达芬奇四级片上存储层次与 Ascend C 逻辑位置 TPosition 映射
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
 
-  // 左侧 片外全局存储 GM (0 .. 2.68)
-  unit(draw, (0, 1.32), (2.68, 6.45),
-    align(center)[*片外全局存储* \ #small[(Global Memory)] \ #v(5pt)
-      #text(fill: accent)[*`GlobalTensor`*] \ #v(4pt)
-      #tiny[高带宽内存 HBM \ 与片上共享 L2 \ 存放核间输入输出 \ 寻址需 32 字节对齐]],
-    bg: grey.lighten(30%), c: ink, w: 0.85pt)
+  // 左侧片外全局存储 GM (x: 0 .. 3.6)
+  box_node(draw, (0.0, 1.50), (3.60, 7.35),
+    [
+      #text(fill: ink, weight: "medium")[片外全局存储 GM] \
+      #text(fill: c_blue)[`GlobalTensor`] \
+      #small[HBM 与片上共享 L2 \ 遵守 32 字节对齐]
+    ],
+    tone: "grey")
 
-  // 右侧 AI Core 核内显式片上存储总框 (3.48 .. 14.20)
-  rect((3.48, 1.32), (14.20, 6.45), radius: 0.12, fill: grey.lighten(55%), stroke: 0.85pt + ink)
-  content((8.84, 6.16), anchor: "center", [*达芬奇 AI Core 核内显式片上存储（`LocalTensor` 驻留空间）*])
+  // 右侧 AI Core 核内片上存储 (x: 4.75 .. 17.90)
+  rect((4.75, 1.50), (17.90, 7.35), radius: 0.16, fill: bg_grey, stroke: 0.85pt + c_grey)
+  content((11.32, 6.95), anchor: "center", text(fill: ink, weight: "medium")[AI Core 核内显式片上存储（`LocalTensor` 作用域）])
 
-  // 上半部分 矩阵计算通路 L1 -> L0A/L0B -> Cube -> L0C
-  rect((3.72, 3.72), (13.98, 5.86), radius: 0.10, fill: white, stroke: 0.65pt + ink.lighten(40%))
-  content((8.85, 5.62), anchor: "center", tiny(text(fill: ink.lighten(15%))[*矩阵计算通路（16³ Cube 流水线）*]))
+  // 上半部分 矩阵通路
+  box_node(draw, (5.05, 4.55), (7.65, 6.45),
+    [
+      #text(fill: c_blue, weight: "medium")[L1 缓冲] \
+      #small[`A1` 与 `B1`]
+    ],
+    tone: "blue")
 
-  unit(draw, (3.92, 3.90), (6.16, 5.36),
-    align(center)[#text(fill: accent)[*L1 缓冲*] \
-      #tiny[位置 `A1` 与 `B1` \ 暂存左右矩阵大块]],
-    new: true)
+  box_node(draw, (8.50, 5.58), (11.25, 6.48),
+    small[#text(fill: c_blue, weight: "medium")[L0A（`A2`）]],
+    tone: "blue")
+  box_node(draw, (8.50, 4.52), (11.25, 5.42),
+    small[#text(fill: c_blue, weight: "medium")[L0B（`B2`）]],
+    tone: "blue")
 
-  unit(draw, (6.82, 4.70), (9.06, 5.38),
-    align(center)[#tiny[#text(fill: accent)[*L0A（左块 `A2`）*]]],
-    new: true)
-  unit(draw, (6.82, 3.88), (9.06, 4.56),
-    align(center)[#tiny[#text(fill: accent)[*L0B（右块 `B2`）*]]],
-    new: true)
+  line((7.65, 5.88), (8.47, 6.02), stroke: 0.8pt + c_blue, mark: arrow(c_blue))
+  line((7.65, 5.12), (8.47, 4.98), stroke: 0.8pt + c_blue, mark: arrow(c_blue))
+  content((8.07, 5.50), anchor: "center", tiny[MTE1])
 
-  line((6.16, 4.98), (6.80, 5.04), stroke: 0.75pt + accent, mark: arrow(accent))
-  line((6.16, 4.28), (6.80, 4.22), stroke: 0.75pt + accent, mark: arrow(accent))
-  content((6.48, 4.63), anchor: "center", tiny[MTE1])
+  box_node(draw, (11.85, 4.55), (14.35, 6.45),
+    [
+      #text(fill: c_orange, weight: "medium")[16³ Cube] \
+      #small[矩阵乘加]
+    ],
+    tone: "orange")
+  line((11.25, 6.02), (11.82, 5.75), stroke: 0.8pt + c_orange, mark: arrow(c_orange))
+  line((11.25, 4.98), (11.82, 5.25), stroke: 0.8pt + c_orange, mark: arrow(c_orange))
 
-  unit(draw, (9.56, 3.90), (11.46, 5.36),
-    align(center)[*16³ Cube* \ #tiny[每拍 4096 次 \ FP16 乘加]],
-    bg: warn.lighten(92%), c: warn)
+  box_node(draw, (14.95, 4.55), (17.55, 6.45),
+    [
+      #text(fill: c_orange, weight: "medium")[累加器 L0C] \
+      #small[位置 `CO1`]
+    ],
+    tone: "orange", bg: white)
+  line((14.35, 5.50), (14.92, 5.50), stroke: 0.8pt + c_orange, mark: arrow(c_orange))
 
-  line((9.06, 5.04), (9.54, 4.82), stroke: 0.75pt + warn, mark: arrow(warn))
-  line((9.06, 4.22), (9.54, 4.44), stroke: 0.75pt + warn, mark: arrow(warn))
+  // 下半部分 统一缓冲 UB 向量与出口通路
+  rect((5.05, 1.75), (17.55, 3.95), radius: 0.14, fill: white, stroke: 0.75pt + c_grey)
+  content((11.30, 3.62), anchor: "center", small[统一缓冲 UB（向量计算与唯一写回出口）])
 
-  unit(draw, (11.94, 3.90), (13.80, 5.36),
-    align(center)[#text(fill: accent)[*累加器 L0C*] \
-      #tiny[逻辑位置 `CO1` \ FP32 部分和驻留]],
-    new: true)
-  line((11.46, 4.63), (11.92, 4.63), stroke: 0.75pt + warn, mark: arrow(warn))
+  box_node(draw, (5.35, 1.98), (8.60, 3.25),
+    [
+      #text(fill: c_blue, weight: "medium")[输入区 `VECIN`] \
+      #tiny[`TQue` 输入槽]
+    ],
+    tone: "blue")
 
-  // 下半部分 统一缓冲 UB 与向量计算及唯一写回出口
-  rect((3.72, 1.46), (13.98, 3.34), radius: 0.10, fill: white, stroke: 0.65pt + ink.lighten(40%))
-  content((8.85, 3.12), anchor: "center", tiny(text(fill: ink.lighten(15%))[*统一缓冲（Unified Buffer）向量计算与核外写回出口*]))
+  box_node(draw, (9.25, 1.98), (13.55, 3.25),
+    [
+      #text(fill: c_green, weight: "medium")[Vector 向量单元] \
+      #tiny[配合临时缓冲 `VECCALC`]
+    ],
+    tone: "green")
 
-  unit(draw, (3.92, 1.60), (6.30, 2.90),
-    align(center)[#text(fill: accent)[*输入区 `VECIN`*] \
-      #tiny[`TQue` 双缓冲输入槽 \ 承接 MTE2 搬入数据]],
-    new: true)
+  box_node(draw, (14.20, 1.98), (17.25, 3.25),
+    [
+      #text(fill: c_blue, weight: "medium")[输出区 `VECOUT`] \
+      #tiny[`TQue` 输出槽]
+    ],
+    tone: "blue")
 
-  unit(draw, (6.82, 1.60), (10.12, 2.90),
-    align(center)[*Vector 向量单元* \
-      #tiny[结合临时计算区 `VECCALC` \ 执行逐元素激活与归约运算]],
-    bg: ok_col.lighten(92%), c: ok_col)
+  line((8.60, 2.62), (9.22, 2.62), stroke: 0.8pt + c_green, mark: arrow(c_green))
+  line((13.55, 2.62), (14.17, 2.62), stroke: 0.8pt + c_green, mark: arrow(c_green))
 
-  unit(draw, (10.64, 1.60), (13.80, 2.90),
-    align(center)[#text(fill: accent)[*输出区 `VECOUT`*] \
-      #tiny[`TQue` 双缓冲输出槽 \ 汇总结果经 MTE3 写回]],
-    new: true)
+  // L0C 下移至 UB 输出区
+  line((16.25, 4.55), (16.25, 3.28), stroke: 0.8pt + c_orange, mark: arrow(c_orange))
+  content((16.10, 4.22), anchor: "east", tiny[随路转换])
 
-  line((6.30, 2.25), (6.80, 2.25), stroke: 0.75pt + ok_col, mark: arrow(ok_col))
-  line((10.12, 2.25), (10.62, 2.25), stroke: 0.75pt + ok_col, mark: arrow(ok_col))
+  // MTE2 搬入与 MTE3 写回
+  line((3.60, 5.50), (5.02, 5.50), stroke: 0.9pt + c_blue, mark: arrow(c_blue))
+  content((4.18, 5.76), anchor: "center", tiny(text(fill: c_blue)[MTE2]))
 
-  // L0C 累加结果随路量化激活下移至统一缓冲输出区
-  line((12.87, 3.90), (12.87, 2.92), stroke: 0.75pt + accent, mark: arrow(accent))
-  content((12.74, 3.53), anchor: "east", tiny[随路格式转换])
+  line((3.60, 2.80), (5.32, 2.80), stroke: 0.9pt + c_blue, mark: arrow(c_blue))
+  content((4.18, 3.06), anchor: "center", tiny(text(fill: c_blue)[MTE2]))
 
-  // 片外 GM 与核内 MTE2 / MTE3 搬运通路
-  line((2.68, 4.63), (3.90, 4.63), stroke: 0.85pt + accent, mark: arrow(accent))
-  content((3.08, 4.88), anchor: "center", tiny(text(fill: accent)[*MTE2*]))
+  line((15.72, 1.98), (15.72, 1.32), (4.18, 1.32), (4.18, 2.05), (3.63, 2.05),
+    stroke: 0.9pt + c_orange, mark: arrow(c_orange))
+  content((9.95, 1.10), anchor: "center", tiny(text(fill: c_orange)[MTE3 统一写回通路]))
 
-  line((2.68, 2.48), (3.90, 2.48), stroke: 0.85pt + accent, mark: arrow(accent))
-  content((3.08, 2.72), anchor: "center", tiny(text(fill: accent)[*MTE2*]))
-
-  line((12.22, 1.60), (12.22, 1.18), (3.08, 1.18), (3.08, 1.82), (2.70, 1.82),
-    stroke: 0.85pt + warn, mark: arrow(warn))
-  content((7.65, 1.02), anchor: "center", tiny(text(fill: warn)[*MTE3 统一写回全局存储通路*]))
-
-  // 底部 TPipe 与 TQue 统一资源管理横幅
-  unit(draw, (0, 0.04), (14.20, 0.84),
-    align(center)[#text(fill: accent)[*`TPipe` 管道与 `TQue` 队列资源管理*] \
-      #tiny[核函数初始化阶段静态切分片上单缓冲或双缓冲槽位，借入队与出队原语自动插入跨单元硬件事件同步]],
-    new: true, w: 0.8pt)
+  // 底部 TPipe / TQue 横幅
+  box_node(draw, (0.0, 0.0), (17.90, 0.88),
+    small[#text(fill: c_blue, weight: "medium")[`TPipe` 管道与 `TQue` 队列] 在初始化期静态切分片上槽位，借出入队原语自动补齐跨队列硬件事件同步],
+    tone: "blue")
 })

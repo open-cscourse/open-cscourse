@@ -1,43 +1,37 @@
-// 微小核函数频繁启动气泡对比持久化网格跨步循环、执行图录制与寄存器预取流水。
+// 微小核函数频繁启动气泡对比持久化网格跨步循环、CUDA 图与寄存器预取流水。
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  let W = 14.20
 
-  // 上栏：频繁单算子发射时间线
-  unit(draw, (0, 3.95), (W, 5.65), [], bg: warn.lighten(95%), c: warn, w: 0.75pt)
-  content((0.25, 5.38), anchor: "west", small(text(fill: warn)[*逐算子独立发射时间线（驱动下发开销高于设备微秒级执行耗时）*]))
-  for i in range(4) {
-    let x0 = 0.30 + i * 3.45
-    unit(draw, (x0, 4.68), (x0 + 2.05, 5.12), tiny[主机驱动发射], bg: warn.lighten(84%), c: warn)
-    line((x0 + 2.05, 4.68), (x0 + 2.22, 4.52), stroke: 0.7pt + warn, mark: arrow(warn))
-    unit(draw, (x0 + 2.15, 4.10), (x0 + 3.08, 4.54), tiny[核执行], bg: white, c: ink)
-    if i < 3 {
-      unit(draw, (x0 + 3.12, 4.10), (x0 + 3.70, 4.54), tiny[气泡], bg: grey, c: warn)
+  // 上栏：逐算子独立发射时间线
+  content((0.15, 7.65), anchor: "west", text(fill: org_s)[逐核独立下发时间线（主机驱动开销 3 至 10 us 高于设备微秒级耗时）])
+  for i in range(3) {
+    let x0 = 0.20 + i * 5.85
+    box_node(draw, (x0, 6.15), (x0 + 2.65, 7.20), small[驱动下发], tone: "orange")
+    line((x0 + 2.65, 6.65), (x0 + 2.95, 6.65), stroke: 0.75pt + org_s, mark: arrow(org_s))
+    box_node(draw, (x0 + 2.98, 6.15), (x0 + 4.42, 7.20), small[核执行], tone: "slate", bg: white)
+    if i < 2 {
+      box_node(draw, (x0 + 4.48, 6.15), (x0 + 5.75, 7.20), small[空泡], tone: "orange", bg: white)
     }
   }
 
-  // 中栏：持久化网格跨步循环 + 执行图录制
-  unit(draw, (0, 2.05), (W, 3.72), [], bg: accent.lighten(94%), c: accent, w: 0.85pt)
-  content((0.25, 3.45), anchor: "west", small(text(fill: accent)[*持久化网格跨步循环与 CUDA 图单次提交（消除调度空泡）*]))
-  unit(draw, (0.30, 2.74), (2.35, 3.18), tiny[单次图提交], new: true)
-  line((2.35, 2.96), (2.68, 2.60), stroke: 0.8pt + accent, mark: arrow(accent))
+  // 中栏：持久化网格跨步循环 + CUDA 图单次提交
+  content((0.15, 5.35), anchor: "west", text(fill: blue_s)[持久化网格跨步循环与 CUDA 图单次提交（消除核间调度空泡）])
+  box_node(draw, (0.20, 3.85), (3.10, 4.90), small[单次图提交], tone: "blue")
+  line((3.10, 4.38), (3.55, 4.38), stroke: 0.85pt + blue_s, mark: arrow(blue_s))
   for k in range(4) {
-    let gx = 2.72 + k * 2.80
-    unit(draw, (gx, 2.22), (gx + 2.72, 2.75),
-      tiny[常驻块跨步批次 $#(k+1)$], bg: accent.lighten(82%), c: accent)
+    let gx = 3.60 + k * 3.50
+    box_node(draw, (gx, 3.85), (gx + 3.40, 4.90), small[常驻块跨步批次 $#k$], tone: "blue", bg: white)
   }
 
-  // 下栏：访存受限核函数的寄存器预取两级软件流水
-  unit(draw, (0, 0.10), (W, 1.82), [], bg: okc.lighten(95%), c: okc, w: 0.8pt)
-  content((0.25, 1.55), anchor: "west", small(text(fill: okc)[*网格跨步循环内的寄存器预取软件流水（重叠显存长延迟与片上算术）*]))
+  // 下栏：循环内双寄存器预取软件流水
+  content((0.15, 3.05), anchor: "west", text(fill: grn_s)[网格跨步循环内的寄存器预取软件流水（重叠显存读取延迟与片上算术）])
+  box_node(draw, (0.20, 1.55), (4.60, 2.60), small[预取批次 0 入 `reg_next`], tone: "green", bg: white)
+  box_node(draw, (4.75, 1.55), (9.15, 2.60), small[预取批次 1 入 `reg_next`], tone: "green")
+  box_node(draw, (9.30, 1.55), (13.70, 2.60), small[预取批次 2 入 `reg_next`], tone: "green")
 
-  unit(draw, (0.30, 0.82), (3.65, 1.28), tiny[预取第 $0$ 批至 `reg_next`], bg: white, c: okc)
-  unit(draw, (3.85, 0.82), (7.25, 1.28), tiny[异步预取第 $1$ 批至 `reg_next`], bg: okc.lighten(85%), c: okc)
-  unit(draw, (7.45, 0.82), (10.85, 1.28), tiny[异步预取第 $2$ 批至 `reg_next`], bg: okc.lighten(85%), c: okc)
-
-  unit(draw, (3.85, 0.25), (7.25, 0.72), tiny[计算并向量化写回第 $0$ 批], new: true)
-  unit(draw, (7.45, 0.25), (10.85, 0.72), tiny[计算并向量化写回第 $1$ 批], new: true)
-  unit(draw, (11.05, 0.25), (13.90, 0.72), tiny[计算写回尾批], new: true)
+  box_node(draw, (4.75, 0.25), (9.15, 1.30), small[算术写回批次 0 (`reg_curr`)], tone: "blue")
+  box_node(draw, (9.30, 0.25), (13.70, 1.30), small[算术写回批次 1 (`reg_curr`)], tone: "blue")
+  box_node(draw, (13.85, 0.25), (17.55, 1.30), small[算术写回批次 2], tone: "blue")
 })

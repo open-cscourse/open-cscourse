@@ -1,23 +1,23 @@
 # 矩阵乘优化
 
-## 本节逻辑脉络与核心问题
+## 朴素矩阵乘访存瓶颈与二维外积分块重用
+<!-- 大纲 多级外积分块与分组形态 -->
 
-<!-- 大纲 复杂度与多级分块原理 -->
+![](fig/outer_product_reuse.svg){width=64%}
 
-![](fig/roadmap.svg){width=74%}
+- 朴素单点内积每次乘加重复触发片外显存读取，半精度实际算术强度跌至约 $0.5$ FLOP/Byte。
+- 寄存器二维外积微块将端口重用比提至 $2 T_M T_N / (T_M + T_N)$，叠加片上缓存分块后片外流量缩减 $B$ 倍。
 
-朴素矩阵乘每次乘加重复访问片外显存，现代张量核心高算力屋顶迫使核函数联合多级外积分块、集群级异步多播流水与严密的满空屏障同步协议。
+## 批量矩阵乘与不等长分组矩阵乘网格映射
 
-## 算术强度瓶颈与共享内存加寄存器双层分块
+![](fig/grouped_gemm_grid.svg){width=64%}
 
-<!-- 大纲 共享内存与寄存器协同 -->
+- 共享权重投影经零拷贝展平化归二维矩阵乘，等长独立多头批次则通过三维规整网格单次启动。
+- 词元行数 $M_g$ 动态悬殊的混合专家负载展平为一维统一虚拟分块网格，消除零填充与多轮启动气泡。
 
-![](fig/hierarchical_tiling.svg){width=72%}
+## 统一虚拟分块网格映射实现
 
-单靠私有寄存器容量不足以提供足够高的算术强度，单靠共享内存又受限于片上端口带宽；双层嵌套分块将片外显存读取缩减 $B$ 倍并将共享内存读取再缩减 $T$ 倍。
-
-## 不等长分组矩阵乘的统一虚拟分块网格
-
+::: {.并排 left=55%}
 ```python
 def grouped_gemm_unified_grid(problems, BM, BN):
     """将多组尺寸不等的矩阵乘展平为单次启动的统一虚拟分块网格并完成计算。"""
@@ -35,19 +35,29 @@ def grouped_gemm_unified_grid(problems, BM, BN):
     return outputs, len(tile_table)
 ```
 
-面向混合专家等词元行数 $M_g$ 动态悬殊的负载，分组矩阵乘将所有子问题的输出分块展平进单次持久化网格，消除多轮启动气泡与零填充浪费。
+- 各组专家输出分块数 $\lceil M_g / B_M \rceil \times \lceil N_g / B_N \rceil$ 沿组编号累加为全局前缀和索引表。
+- 每个常驻工作块领取一维虚拟块号后通过二分查找反解出组号与组内块坐标，按各组真实边界收尾。
+- 热门大专家与冷门小专家的分块无缝拼接在同一计算波次内满载执行。
+:::
 
-## 二级缓存分组派发与瘦长矩阵归约维切分
+## 共享内存与私有寄存器双层嵌套分块
+<!-- 大纲 双层分块与多级访存协同 -->
 
-![](fig/l2_and_splitk.svg){width=72%}
+![](fig/hierarchical_tiling.svg){width=64%}
 
-按 `group_m` 将并发波次重排为近似正方形块组可成倍减少重复拉取的输入带数；外维较小时则沿归约维实施 Split-K 切分或 Stream-K 流式均摊以填满核心。
+- 线程块以 $128$ 位宽向量指令合并加载子块至共享内存，借助按位异或映射消除 $32$ 存储体冲突。
+- 私有寄存器常驻外积微块摊薄片上端口带宽，归约毕原地完成尾声融合再经共享内存连续刷回。
 
-## 二级缓存分组坐标重排与流式工作单元均摊
+## 二级缓存二维分组派发重排
 
-<!-- 大纲 瘦长切分与集群异步流水 -->
+![](fig/l2_tile_swizzle.svg){width=64%}
 
-::: {.并排 left=48%}
+- 朴素行优先派发 $16$ 个并发块全部挤在单行，单波次需向二级缓存拉取 $1 + 16 = 17$ 条输入分块带。
+- 按固定行数重排为 $4 \times 4$ 方块组后单波次仅拉取 $8$ 条输入带，跨块二级缓存输入复用率翻倍。
+
+## 二级缓存分组坐标重排实现
+
+::: {.并排 left=55%}
 ```python
 def l2_grouped_tile_schedule(grid_m, grid_n, group_m):
     """将一维线程块编号重排为按 group_m 行分组的二维输出分块坐标序列。"""
@@ -64,6 +74,22 @@ def l2_grouped_tile_schedule(grid_m, grid_n, group_m):
     return coords
 ```
 
+- 核函数入口仅用十余行整数整除与取模运算，即可将硬件一维块号 `pid` 重映射为二维块组遍历次序。
+- `min(grid_m - first_pid_m, group_m)` 自动适配末尾不足 `group_m` 行的非整除网格边界。
+- 写回输出分块时配合流式优先淘汰缓存提示符，防止只写一次的输出块驱逐二级缓存中的热输入带。
+:::
+
+## 瘦长矩阵归约维切分与流式工作单元均摊
+<!-- 大纲 瘦长切分与集群异步流水 -->
+
+![](fig/splitk_streamk.svg){width=64%}
+
+- 外维较小而归约维极大时，Split-K 沿 $K$ 维均匀切分 $P_K$ 段并行累加部分和以填满空闲处理器。
+- Stream-K 将全局基本乘加步均摊给 $N_{\text{SM}}$ 个常驻核心，跨核归约边界块数严格不超过 $N_{\text{SM}} - 1$。
+
+## 流式工作单元均摊调度实现
+
+::: {.并排 left=55%}
 ```python
 def stream_k_partition(grid_m, grid_n, k_tiles, num_sms):
     """将全局所有乘加迭代步均匀摊派给常驻处理器，并统计跨处理器共享的边界输出块数。"""
@@ -84,27 +110,30 @@ def stream_k_partition(grid_m, grid_n, k_tiles, num_sms):
     shared_tiles = sum(1 for owners in tile_owners.values() if len(owners) > 1)
     return assignments, shared_tiles
 ```
-:::
 
-分组调度将 $16$ 块并发波次读取的输入带从 $17$ 条降至 $8$ 条；Stream-K 将乘加步均摊给常驻核心且跨核归约块数不超过 $N_{\text{SM}} - 1$。
+- 全局 $G_M G_N K_{\text{tiles}}$ 个等耗时基本乘加步按商与余数精确切分，任意两个核心的工作步数最多相差 $1$ 步。
+- 每个核心领取连续迭代区间，仅有横跨在相邻核心交界点上的输出分块才需要跨核部分和归约。
+- 彻底消除了任意非规整矩阵尺寸下的波次量化尾块损失。
+:::
 
 ## 集群级异步多播与线程束角色分化流水
 
-![](fig/async_cluster_gemm.svg){width=75%}
+![](fig/async_cluster_gemm.svg){width=64%}
 
-TMA 绕过寄存器异步搬运并在线程块簇内多播减半二级缓存流量；生产者线程束让出多余寄存器给双消费者线程束组，乒乓交替隐藏尾声写回延迟。
+- TMA 绕过寄存器异步搬运多维分块，并经线程块簇分布式共享内存多播将簇内二级缓存带宽减半。
+- 生产者释放寄存器转配双消费者计算组，双消费者乒乓交替占用张量核心以隐藏尾声写回延迟。
 
 ## 环形多缓冲满空双屏障与奇偶相位翻转协议
-
 <!-- 大纲 异步屏障同步与数值验证 -->
 
-![](fig/ring_barrier_phase.svg){width=75%}
+![](fig/ring_barrier_phase.svg){width=64%}
 
-满屏障按字节计数防未写先读，空屏障按消费者报到防未读先覆写，奇偶相位位每回绕一圈异或翻转免除清零竞态，配合命名屏障与代理栅栏保障可见性。
+- 满屏障按硬件传输字节归零防未写先读，空屏障按异步张量核读毕报到防未读先覆写。
+- 奇偶相位位每圈异或翻转免除清零竞态，配合命名屏障与异步代理栅栏保障跨引擎内存可见。
 
-## 环形队列同步协议的有限状态机不变量校验
+## 环形队列同步协议的有限状态机校验
 
-::: {.并排 left=50%}
+::: {.并排 left=55%}
 ```python
 def step_ring_slot(st, op, phase):
     """校验单个环形槽位在一次满空屏障等待或到达事件下的状态与奇偶相位转移。"""
@@ -121,26 +150,14 @@ def step_ring_slot(st, op, phase):
     return True
 ```
 
-```python
-def verify_ring_trace(num_stages, events):
-    """用有限状态机校验环形多缓冲满空双屏障与奇偶相位翻转事件序列的并发安全性。"""
-    slots = [{"mode": "EMPTY", "full_p": 0, "empty_p": 1, "p_ready": False, "c_ready": False}
-             for _ in range(num_stages)]
-    in_flight = 0
-    for idx, (op, s, phase) in enumerate(events):
-        if not step_ring_slot(slots[s], op, phase):
-            return {"ok": False, "step": idx, "error": op + "_violation"}
-        in_flight += (1 if op == "produce_arrive_full" else -1 if op == "consume_arrive_empty" else 0)
-        if not (0 <= in_flight <= num_stages):
-            return {"ok": False, "step": idx, "error": "bounded_lag_violation"}
-    return {"ok": True, "in_flight": in_flight, "error": "none"}
-```
+- 状态机逐拍核验互斥读写、有界在途满槽位数 $0 \le \text{in\_flight} \le S$ 与跨圈奇偶相位匹配三条不变量。
+- 自动拦截生产者漏等空屏障、消费者漏等满屏障与回绕漏翻奇偶相位三类潜伏并发缺陷。
+- 硬件挂死排错可结合 $S$ 步与 $S + 1$ 步最小回绕对比及 `mbarrier` 状态字字段转储快速收敛根因。
 :::
-
-状态机逐拍核验互斥读写、有界在途槽位数与跨圈奇偶相位匹配三条不变量，自动捕获漏等屏障竞态与漏翻相位死锁。
 
 ## 混合精度大归约维累加的双精度参考核验
 
+::: {.并排 left=55%}
 ```python
 def verify_gemm_numerical(c_cand, a_vals, b_vals, M, N, K, unit_roundoff, abs_floor=1e-5):
     """以双精度浮点参考积为基准，结合归约维长度 K 校验混合精度矩阵乘的数值误差上界。"""
@@ -159,4 +176,7 @@ def verify_gemm_numerical(c_cand, a_vals, b_vals, M, N, K, unit_roundoff, abs_fl
     return {"ok": rel_frob <= rel_bound, "reason": "ok", "rel_frob": rel_frob}
 ```
 
-将量化输入上转为双精度计算参考积，在零均值与非整除边角形状上联合校验无 `NaN/Inf`、逐元素混合容差及 $\mathcal{O}(\sqrt{K} u)$ 相对范数误差。
+- 将实际传入核函数的量化数据精确上转为 FP64 计算参考真值，消除参考基准自身的低精度舍入污染。
+- 采用零均值且方差按 $1 / \sqrt{K}$ 缩放的正负均衡分布、激活离群值与非整除素数边角尺寸构造测试集。
+- 依据 $\mathcal{O}(\sqrt{K} u)$ 概率误差标度律联合检验无非数与无穷大、逐元素混合容差及相对弗罗贝尼乌斯范数。
+:::
