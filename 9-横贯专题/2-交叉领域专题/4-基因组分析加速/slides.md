@@ -1,29 +1,26 @@
 # 基因组分析加速
 
-## 本节逻辑脉络与全书跨层协同收官定位
+## 端到端三大瓶颈墙与跨层加速器谱系
+<!-- 大纲 瓶颈转移与位并行预过滤 -->
 
-<!-- 大纲 序列比对加速 -->
+![](fig/data_movement_taxonomy.svg){width=54%}
 
-![](fig/roadmap.svg){width=73%}
+基因组读段映射计算强度极低；随着硬件加速推进，主导瓶颈依次由算力复杂度墙迁移至存储数据搬运墙与传感器文本转换延迟墙。
 
-紧承第 9.2.3 节种子-过滤-扩展流水线，本节依次突破比对算力复杂度墙、存储总线搬运墙与物理传感器实时文本转换延迟墙。
+## 平移汉明距离零假阴性预比对过滤
 
-## 平移汉明掩码与零假阴性位并行预比对过滤
+![](fig/shd_bitfilter.svg){width=54%}
 
-![](fig/shd_bitfilter.svg){width=72%}
+生成 $2e + 1$ 条平移异或掩码并翻转孤立短零段消除四字母随机巧合，严守零假阴性铁律的同时在数纳秒内筛除逾九成八假阳性候选。
 
-生成 $2e + 1$ 条平移异或掩码并用短零游程翻转消除随机单碱基巧合，在严格保持零假阴性的前提下于数纳秒内筛除逾九成五假候选。
+## 短零游程消除与平移过滤核心实现
 
-## Myers 列差分机器字并行与反斜线波前脉动阵列
-
-![](fig/myers_systolic.svg){width=72%}
-
-通用处理器借相邻格差分三值性质单拍并行更新整列 64 格；专用硬件将零依赖反对角线映射为邻间直连脉动链，仅需 $m + n - 1$ 周期。
-
-## 短零游程消除与 Myers 位向量动态规划核心实现
-
-::: {.并排 left=50%}
+::: {.并排 left=56%}
 ```python
+def amend_short_zero_runs(mask: int, width: int, max_zero_run: int = 2) -> int:
+    """用纯字长位运算将长度不超过 max_zero_run 的孤立短零段翻转为 1，保留长匹配零段。"""
+    if width <= 0 or max_zero_run <= 0:
+        return mask
     full = (1 << width) - 1
     h = mask & full
     l1 = ((h << 1) | 1) & full
@@ -36,9 +33,29 @@
         z2_low = l1 & (~h & full) & (~r1 & full) & r2
         z2_high = l2 & (~l1 & full) & (~h & full) & r1
         amended = amended | z2_low | z2_high
+    return amended & full
 ```
 
+- 纯机器字移位与按位逻辑翻转 101 与 1001 孤立伪零
+- 鸽巢原理保证总失配位不超过 $e(1 + s_{\max})$，零漏报
+- 硬件演进至 FPGA 邻域查找表（GateKeeper）与迷宫路由（SneakySnake）
+:::
+
+## Myers 机器字位向量编辑距离与进位链并行
+<!-- 大纲 位向量比对与脉动阵列 -->
+
+![](fig/myers_bitvector.svg){width=54%}
+
+利用相邻单元格垂直差值仅取 $\{-1, 0, +1\}$ 的性质将整列 64 格压缩入两枚寄存器，借硬件整数加法进位链单拍完成无分支列并行更新。
+
+## Myers 列差分位向量动态规划主循环
+
+::: {.并排 left=56%}
 ```python
+    vp = mask
+    vn = 0
+    curr_dist = m
+    msb = 1 << (m - 1)
     for ch in ref_slice:
         eq = peq.get(ch, 0)
         xv = eq | vn
@@ -54,20 +71,34 @@
         vp = mh | (~(xv | ph) & mask)
         vn = ph & xv
 ```
+
+- 每读入一列参考字符仅需约 12 条基本整数指令更新 64 格
+- 复杂度降至 $O(n \lceil m / w \rceil)$，与二维动态规划严格等价
+- 仿射空位场景进一步演化为条带化 SIMD 与 $O(s \cdot e)$ 波前算法 WFA
 :::
 
-左栏用纯机器字移位逻辑翻转孤立短零段；右栏借整数加法进位传播在单机器字内无损递推精确编辑距离。
+## 反斜线波前脉动阵列与专用比对硬件
 
-## 近内存与固态盘存储内过滤破除数据搬运墙
+![](fig/systolic_wavefront.svg){width=54%}
 
-<!-- 大纲 存储内基因组分析加速 -->
+反对角线 $i + j = k$ 零依赖特性自然映射为邻间直连一维脉动阵列，仅需 $m + n - 1$ 周期；Darwin、GenAx 与 GenASM 进一步攻克回溯存储与进位链功耗。
 
-![](fig/ndp_genstore.svg){width=71%}
+## 近内存 HBM 逻辑层与 DRAM 子阵列原位初筛
+<!-- 大纲 近内存与存储内原位过滤 -->
 
-纯算力提速受阿姆达尔定律封顶；利用 HBM 逻辑层高并发栈内带宽与固态盘内部多通道闪存聚合带宽可从源头截断无效总线流量。
+![](fig/pim_dram_subarray.svg){width=54%}
 
-## 阿姆达尔纯算力封顶对比存储内协同加速核算
+利用三维堆叠 HBM 硅通孔栈内高带宽在底层逻辑裸片原位累加短串位向量（GRIM-Filter），或借 DRAM 子阵列位线电荷共享完成超宽按位预过滤。
 
+## NVMe 固态盘存储内原位过滤截断搬运墙
+
+![](fig/isp_genstore.svg){width=54%}
+
+GenStore 依托固态盘多通道 NAND 闪存聚合带宽（24 GiB/s）原位解决精确匹配并淘汰离群读段，削减 85% 总线流量，突破纯算力加速的阿姆达尔封顶。
+
+## 阿姆达尔纯算力封顶与存储内协同核算
+
+::: {.并排 left=56%}
 ```python
     host_io_s = raw_reads_gib / io_pcie_bw_gibs
     base_total_s = host_io_s + host_seed_filter_s + host_dp_s
@@ -83,35 +114,24 @@
     ndp_io_stage_s = max(isp_scan_s, host_surviving_io_s)
     ndp_seed_s = (host_seed_filter_s * (1.0 - isp_filtered_share)) / pim_seed_speedup
     ndp_dp_s = (host_dp_s * (1.0 - isp_filtered_share)) / dp_accel_factor
+    ndp_total_s = ndp_io_stage_s + ndp_seed_s + ndp_dp_s
 ```
 
-对 `300 GiB` 负载仅将动态规划提速百倍端到端仅快 $1.66$ 倍；固态盘内原位拦截八成五流量协同近内存与脉动阵列可提速 $14.35$ 倍并节电近九成。
+- 300 GiB 负载仅把动态规划加速百倍，端到端仅快 1.66 倍
+- 盘内拦截 85% 流量协同近内存与脉动阵列，端到端提速 14.35 倍
+- 整机总能耗由 72.8 kJ 骤降至 8.23 kJ（8.85 倍能效跃升）
+:::
 
-## 纳米孔 ReadUntil 自适应采样与原始电流直接映射
+## 纳米孔原始电流哈希映射与自适应采样闭环
+<!-- 大纲 纳米孔原始信号实时映射 -->
 
-<!-- 大纲 原始信号基因组分析 -->
+![](fig/nanopore_rawhash.svg){width=54%}
 
-![](fig/nanopore_rawhash.svg){width=72%}
+跳过高排队延迟的深度神经网络碱基识别文本层，RawHash 对穿孔前缀电流做分割、抗漂移统计归一化与 4 比特量化哈希查表，0.40 s 反转电压弹出宿主。
 
-跳过高延迟神经网络碱基识别文本层，直接对皮安级穿孔电流做分割、抗漂移归一化与量化哈希查表，驱动亚秒级单孔电压反转弹出宿主。
+## 抗漂移量化与实时病原体富集核算
 
-## 电流事件抗漂移量化与实时病原体富集核算实现
-
-::: {.并排 left=50%}
-```python
-    mean_v = sum(events_pa) / len(events_pa)
-    var_v = sum((x - mean_v) ** 2 for x in events_pa) / len(events_pa)
-    std_v = math.sqrt(var_v) if var_v > 1e-12 else 1.0
-
-    levels = (1 << quant_bits) - 1
-    bins: list[int] = []
-    for x in events_pa:
-        z = (x - mean_v) / std_v
-        z_clipped = min(clip_z, max(-clip_z, z))
-        ratio = (z_clipped + clip_z) / (2.0 * clip_z)
-        bins.append(int(round(ratio * levels)))
-```
-
+::: {.并排 left=56%}
 ```python
     keep_prob = target_fraction * (1.0 - target_fnr) + (1.0 - target_fraction) * host_fpr
     reject_cycle_s = decision_latency_s + unblock_s + capture_gap_s
@@ -121,17 +141,19 @@
     )
     enrichment = ru_target_bps / base_target_bps
 ```
+
+- 滑窗标准分数 $z_t = (e_t - \mu) / \sigma$ 严格约消孔间偏移与增益漂移
+- 512 通道芯片 1% 临床脓毒症病原体，4.50 s 慢路径仅富集 3.48 倍
+- RawHash 0.40 s（前 180 bp）弹出宿主，实现 11.78 倍物理实时富集
 :::
 
-左栏用滑窗统计归一化消除孔间偏移增益漂移并标量量化；右栏核算 `0.40 s` 弹出宿主带来 $11.78$ 倍病原体富集。
+## 基因组跨层加速体系与全书系统设计收官
 
-## 基因组跨层加速体系与全书系统设计思想总览
+| 瓶颈所在层次 | 传统路径的核心代价 | 跨层软硬件协同破局机制 | 正确性与工程适用边界 |
+| --- | --- | --- | --- |
+| 预过滤与验证算力 | 逾 95% 假候选耗尽 $O(m \cdot n)$ 填表 | SHD 短零消除、Myers 位向量、脉动阵列 | 预过滤严守零假阴性铁律 |
+| 内存通道候选初筛 | 短串位表频繁挤占外部主存带宽 | HBM 逻辑裸片与 DRAM 子阵列原位扫描 | 严受逻辑层面积与散热刷新约束 |
+| 固态盘至主机总线 | 数百 GiB 读段跨 PCIe 搬入后丢弃 | GenStore 盘内多通道闪存流式原位拦截 | 仅适于极简顺序高淘汰率扫描 |
+| 传感器至文本接口 | 神经碱基识别排队错失弹出窗口 | RawHash 抗漂移量化信号哈希反驱电压 | 需离线预建孔道电流模型哈希表 |
 
-| 瓶颈所在层次 | 传统黑盒路径的核心代价 | 跨层软硬件协同破局机制 | 正确性与工程适用边界 |
-|---|---|---|---|
-| 预过滤与验证算力 | 九成五假候选耗尽 $O(m^2)$ 填表 | SHD 短零消除、Myers 位向量、反斜线脉动链 | 预过滤须严守零假阴性铁律 |
-| 内存通道候选初筛 | 海量短串位表频繁挤占外部主存总线 | HBM 底层逻辑裸片原位扫描存在性位向量 | 严格受逻辑层面积与热预算约束 |
-| 固态盘至主机总线 | 百吉字节读段跨 PCIe 搬入后即丢弃 | 固态盘内多通道闪存聚合带宽流式原位拦截 | 仅适用于极简顺序高淘汰率扫描 |
-| 传感器至文本接口 | 神经网络碱基识别排队错失弹出窗口 | 原始电流抗漂移量化信号哈希驱动电压反转 | 离线预建孔道电流模型哈希索引 |
-
-精准测量真实物理瓶颈，在严守正确性不变量的前提下勇敢打破僵化层间接口，正是贯穿全书九章的核心系统工程精神。
+严守正确性不变量，以实测穿透层间黑盒并兼顾能耗面积账本，是贯穿全书九章的跨层系统工程精神。

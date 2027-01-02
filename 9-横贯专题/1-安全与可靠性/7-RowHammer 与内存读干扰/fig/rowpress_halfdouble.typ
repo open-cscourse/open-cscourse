@@ -1,73 +1,48 @@
-// 9.1.7 RowHammer 高频开关对比 RowPress 字线长开时序波形及 Half-Double 半双步耦合机理图
+// RowPress 字线长开持续漏电与 Half-Double 距离 2 远距接力耦合机理
 #import "common.typ": *
 #show: base
-#canvas(length: 1cm, {
+#canvas(length: 0.78cm, {
   import draw: *
-  let W = 13.95
 
-  // 上半部左 0 .. 6.78 (y: 3.70 .. 7.05)
-  rect((0, 3.70), (6.78, 7.05), radius: 0.12, fill: grey.lighten(60%), stroke: 0.75pt + ink)
-  content((3.39, 6.72), anchor: "center", [*传统 RowHammer（高频开关字线主导）*])
+  rect((0, 4.00), (17.6, 7.85), radius: 0.14, fill: slate_bg, stroke: 0.75pt + border)
+  content((8.8, 7.45), anchor: "center", text(fill: accent)[RowPress 字线长开：延长导通 $t_"ON"$ 使所需 `ACT` 锐减一至二阶])
 
-  line((0.45, 5.18), (6.40, 5.18), stroke: 0.75pt + ink, mark: arrow(ink))
-  content((6.38, 4.92), anchor: "east", tiny[时间 $t$（窄脉冲 $t_"ON" approx 35" ns"$）])
-  content((0.45, 6.22), anchor: "west", tiny[攻击行字线电压 $V_"WL"$])
-
-  let xcur = 0.65
-  for i in range(11) {
-    let xp = xcur + i * 0.48
-    line((xp, 5.18), (xp, 5.96), (xp + 0.22, 5.96), (xp + 0.22, 5.18), stroke: 0.95pt + accent)
+  rect((0.4, 4.30), (8.4, 7.05), radius: 0.10, fill: white, stroke: 0.75pt + blue)
+  content((4.4, 6.72), anchor: "center", small(text(fill: blue)[传统 RowHammer：短脉冲高频开关]))
+  line((0.8, 5.35), (8.0, 5.35), stroke: 0.65pt + slate)
+  for i in range(8) {
+    let x0 = 1.0 + i * 0.84
+    line((x0, 5.35), (x0, 6.20), (x0 + 0.28, 6.20), (x0 + 0.28, 5.35), stroke: 1.1pt + blue)
   }
+  content((4.4, 4.82), anchor: "center", tiny(text(fill: ink)[$t_"ON" approx 35$ ns，需万次 `ACT` 累计]))
 
-  unit(draw, (0.28, 3.88), (6.50, 4.72),
-    align(center)[#tiny[依赖数千至数万次密集 `ACT/PRE` 电压跳变耦合 \ 纯统计激活次数的计数器可观测到高 `ACT` 计数]],
-    new: true, w: 0.8pt)
+  rect((9.2, 4.30), (17.2, 7.05), radius: 0.10, fill: white, stroke: 0.75pt + redc)
+  content((13.2, 6.72), anchor: "center", small(text(fill: redc)[RowPress：同页连续读拉长 $t_"ON"$]))
+  line((9.6, 5.35), (16.8, 5.35), stroke: 0.65pt + slate)
+  line((9.9, 5.35), (9.9, 6.20), (12.8, 6.20), (12.8, 5.35), stroke: 1.2pt + redc)
+  line((13.5, 5.35), (13.5, 6.20), (16.4, 6.20), (16.4, 5.35), stroke: 1.2pt + redc)
+  content((11.35, 5.78), anchor: "center", tiny(text(fill: redc)[$t_"ON" >> t_"RAS"$]))
+  content((14.95, 5.78), anchor: "center", tiny(text(fill: redc)[持续漏电]))
+  content((13.2, 4.82), anchor: "center", tiny(text(fill: redc)[单次等效逾 10x，数百 `ACT` 绕过计数]))
 
-  // 上半部右 7.17 .. 13.95 (y: 3.70 .. 7.05)
-  rect((7.17, 3.70), (W, 7.05), radius: 0.12, fill: grey.lighten(60%), stroke: 0.75pt + ink)
-  content((10.56, 6.72), anchor: "center", text(fill: warn)[*RowPress（单次激活拉长字线导通）*])
+  rect((0, 0), (17.6, 3.55), radius: 0.14, fill: slate_bg, stroke: 0.75pt + border)
+  content((8.8, 3.15), anchor: "center", text(fill: accent)[Half-Double 距离 2 接力：近邻补刷反充当放大器])
 
-  line((7.62, 5.18), (13.60, 5.18), stroke: 0.75pt + ink, mark: arrow(ink))
-  content((13.58, 4.92), anchor: "east", tiny[时间 $t$（长导通 $t_"ON" >> t_"RAS,min"$）])
-  content((7.62, 6.22), anchor: "west", tiny[攻击行字线电压 $V_"WL"$])
+  boxnode(draw, (0.4, 0.40), (5.0, 2.70),
+    small(text(fill: redc)[核心攻击行 $R$\ 高频猛烈敲击\ 强场预载 $R+1$]),
+    bg: red_bg, c: redc)
 
-  rect((7.88, 5.18), (10.35, 5.96), fill: warn.lighten(82%), stroke: 1.0pt + warn)
-  content((9.11, 5.57), anchor: "center", tiny(text(fill: warn)[*持续高电平诱导漏电*]))
-  rect((10.82, 5.18), (13.30, 5.96), fill: warn.lighten(82%), stroke: 1.0pt + warn)
-  content((12.06, 5.57), anchor: "center", tiny(text(fill: warn)[*开放页列读维持导通*]))
+  line((5.0, 1.55), (6.3, 1.55), stroke: 1.0pt + redc, mark: arrow(redc))
+  content((5.65, 1.95), anchor: "center", tiny(text(fill: redc)[强应力]))
 
-  unit(draw, (7.45, 3.88), (13.67, 4.72),
-    align(center)[#tiny[翻位所需 `ACT` 总次数锐减一至两个数量级 \ 直接令忽视导通时长 $t_"ON"$ 的纯计数防护失灵]],
-    bg: warn.lighten(90%), c: warn, w: 0.85pt)
+  boxnode(draw, (6.3, 0.40), (11.3, 2.70),
+    small(text(fill: orange)[距离 1 中间行 $R+1$\ 防护电路触发\ 数十次补刷激活]),
+    bg: orange_bg, c: orange)
 
-  // 下半部 0 .. 13.95 (y: 0 .. 3.40)
-  rect((0, 0), (W, 3.40), radius: 0.12, fill: grey.lighten(60%), stroke: 0.75pt + ink)
-  content((6.97, 3.08), anchor: "center", [*Half-Double 半双步距离 2 接力耦合与 TRRespass 多行诱饵协同*])
+  line((11.3, 1.55), (12.6, 1.55), stroke: 1.0pt + orange, mark: arrow(orange))
+  content((11.95, 1.95), anchor: "center", tiny(text(fill: orange)[非线性接力]))
 
-  unit(draw, (0.28, 1.48), (2.68, 2.74),
-    align(center)[*核心攻击行 $R$*\ #tiny[高频主体敲击]],
-    bg: warn.lighten(86%), c: warn, w: 0.9pt)
-
-  line((2.70, 2.11), (3.26, 2.11), stroke: 0.95pt + warn, mark: arrow(warn))
-  content((2.98, 2.40), anchor: "center", tiny(text(fill: warn)[耦合]))
-
-  unit(draw, (3.28, 1.48), (5.88, 2.74),
-    align(center)[*近邻行 $R+1$*\ #tiny[累积亚阈值扰动 \ 偶发补刷作接力]],
-    bg: gold.lighten(86%), c: gold, w: 0.9pt)
-
-  line((5.90, 2.11), (6.46, 2.11), stroke: 0.95pt + gold, mark: arrow(gold))
-  content((6.18, 2.40), anchor: "center", tiny(text(fill: gold)[接力]))
-
-  unit(draw, (6.48, 1.48), (8.88, 2.74),
-    align(center)[*远邻行 $R+2$*\ #tiny[距离 2 发生翻位]],
-    bg: warn.lighten(90%), c: warn, w: 0.9pt)
-
-  unit(draw, (0.28, 0.24), (8.88, 1.24),
-    align(center)[#tiny[单独敲击 $R$ 或极少量激活 $R+1$ 各自均不足以导致位翻转 \ 但芯片对 $R+1$ 的偶发补刷会将干扰接力传递至距离 2 的 $R+2$]],
-    bg: white, c: ink, w: 0.75pt)
-
-  unit(draw, (9.15, 0.24), (13.68, 2.74),
-    align(center)[#text(fill: accent)[*TRRespass / Blacksmith*\ *多行非均匀协同敲击*]\
-      #tiny[芯片内 TRR 仅十余个槽位 \ 同步编排超额诱饵攻击行 \ 或构造频域非均匀相位流 \ 在采样前挤出真实攻击行]],
-    new: true, w: 0.85pt)
+  boxnode(draw, (12.6, 0.40), (17.2, 2.70),
+    small(text(fill: blue)[距离 2 受害行 $R+2$\ 跨越中间隔离行\ 诱发不可逆翻位]),
+    bg: blue_bg, c: blue)
 })

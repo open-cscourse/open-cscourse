@@ -1,21 +1,21 @@
 # 侧信道与可信硬件
 
-## 打破指令集架构抽象幻觉与硬件信任脉络
+## 共享缓存时序侧信道：Prime+Probe 与 Flush+Reload
+<!-- 大纲 侧信道与瞬态执行攻击 -->
 
-<!-- 大纲 计时缓存与瞬态侧信道 -->
+![](fig/cache_side_channel.svg){width=54%}
 
-![](fig/roadmap.svg){width=74%}
+缓存命中（约 12 ns）与 DRAM 缺失（约 84 ns）存在逾一个数量级延迟差；Prime+Probe 无需共享页按缓存组冲突探测，Flush+Reload 借共享只读页与 `clflush` 达 64 B 单行精度。
 
-共享缓存与乱序推测把执行耗时转化为跨隔离域泄密信道，云端不可信宿主机则迫使硬件自底向上建立芯片信任根、内存加密隔离与物理安全原语。
+## 乱序推测与瞬态执行攻击：Meltdown 与 Spectre
 
-## 共享缓存时序探测与瞬态执行四步泄密机理
+![](fig/transient_exec_leak.svg){width=54%}
 
-![](fig/cache_transient.svg){width=73%}
+重排序缓冲器（ROB）在异常或误预测时仅回滚架构寄存器而不回滚已加载的缓存行；Meltdown 利用特权异常检查竞态，Spectre 毒化分支预测器在合法权限内越界读密。
 
-Prime+Probe 借同组冲突跨虚拟机探测，Flush+Reload 借共享页与 `clflush` 达单缓存行精度；Meltdown 与 Spectre 在寄存器回滚后由残留缓存行外泄秘密。
+## 瞬态越界访存缓存足迹与无分支下标掩码模拟
 
-## 瞬态越界访存缓存足迹与刷出重载还原模拟
-
+::: {.并排 left=58%}
 ```python
 def victim_bounds_bypass(
     cache: SetAssociativeCache, mem: bytes, idx: int, array_len: int,
@@ -30,18 +30,21 @@ def victim_bounds_bypass(
     return None
 ```
 
-越界推测路径在架构层返回空值，却将第 `secret_byte` 条探测缓存行拉入缓存；启用无分支位掩码裁剪即可把推测偏移钳位在公开数组边界之内。
+- 架构层返回空值，缓存层却加载第 `secret_byte` 条探测行
+- 启用 `mask_index=True` 借位掩码把推测偏移钳位在公开数组内
+- 256 项探测区按 4096 B 步长扫描，约 5.12 ms 即可提取 32 B 私钥
+:::
 
-## 横跨密码软件、系统与微结构的三层防御体系
+## 横跨软件、系统与微结构的三层时序防御
+<!-- 大纲 微结构时序信道防御 -->
 
-<!-- 大纲 微结构时序信道的三层防御 -->
+![](fig/defense_layers.svg){width=54%}
 
-![](fig/defense_layers.svg){width=73%}
-
-密码库落实常数时间三铁律消除秘密时序差，操作系统与编译器部署 KPTI、下标掩码与 Retpoline，处理器微结构引入缓存路独占划分与加密地址散列。
+密码软件层落实常数时间三项准则，系统与编译层部署 KPTI、无分支下标掩码与 Retpoline，处理器微结构引入缓存路独占划分（CAT）与加密地址映射（CEASER）。
 
 ## 消除分支跳转与短路退出的常数时间编程原语
 
+::: {.并排 left=58%}
 ```python
 def ct_select_u32(cond_bit: int, a: int, b: int) -> int:
     """在不引入分支跳转的前提下，利用全 1 或全 0 位掩码恒定步数选择 32 位整数。"""
@@ -59,18 +62,21 @@ def ct_bytes_eq(x: bytes, y: bytes) -> bool:
     return diff == 0
 ```
 
-利用补码取负生成全字宽位掩码实现无分支数值二选一，并通过全长异或按位或累积彻底阻断逐字节提前返回造成的前缀命中计时泄漏。
+- 补码取负生成全字宽位掩码，消除秘密相关的条件跳转
+- 全长异或按位或累积差异，彻底阻断逐字节短路计时泄漏
+- 配合硬件 `AES-NI` 或位切片淘汰秘密下标内存查表
+:::
 
-## 芯片硬件信任根、度量启动远程证明与机密计算
+## 硬件信任根、度量启动与防重放远程证明
+<!-- 大纲 信任根、远程证明与机密计算 -->
 
-<!-- 大纲 可信硬件与存储物理安全 -->
+![](fig/trusted_boot_attest.svg){width=54%}
 
-![](fig/trusted_boot_tee.svg){width=72%}
+掩膜 Boot ROM 与 eFuse 构筑芯片硬件信任根，驱动安全启动逐级验签与 TPM 2.0 平台配置寄存器单向扩展；远端验证者发送新鲜随机数 Nonce 核验硬件签名并防重放。
 
-从 Boot ROM 与 eFuse 信任根延伸安全启动与 TPM PCR 度量链，借硬件证明私钥向远端证实代码完整性，并通过飞地、机密虚拟机与机密 GPU 收缩 TCB。
+## 度量启动单向哈希扩展与防重放远程证明实现
 
-## 度量启动单向哈希扩展与防重放远程证明校验
-
+::: {.并排 left=58%}
 ```python
 def tpm_pcr_extend_chain(stages: list[bytes]) -> bytes:
     """从全零初始态出发，按顺序执行不可逆单向扩展 PCR_new = H(PCR_old || H(stage))。"""
@@ -83,16 +89,26 @@ def tpm_pcr_extend_chain(stages: list[bytes]) -> bytes:
 
 $$\text{PCR}_{k} = H\bigl(\text{PCR}_{k-1} \parallel H(\text{code}_{k})\bigr)$$
 
-平台配置寄存器仅允许单向链式哈希扩展，任何组件二进制篡改或加载次序调换均会彻底改变摘要，配合验证者随机挑战数 `Nonce` 签名即可阻断历史重放。
+- 平台配置寄存器禁止直接覆写，镜像篡改或次序调换均致摘要彻底改变
+- 芯片不可导出硬件私钥签署摘要与远端随机挑战数 Nonce，阻断历史报告重放
+:::
 
-## 硅片物理不可克隆函数与存储介质数据残留
+## 可信执行环境三代架构演进与客观安全边界
 
-![](fig/puf_remanence.svg){width=73%}
+![](fig/tee_tcb_evolution.svg){width=54%}
 
-SRAM PUF 利用纳米掺杂涨落与纠错辅助数据实现断电零密钥存盘；面对 DRAM 冷启动电荷残留与闪存 FTL 异地更新明文滞留，须靠总线加密与密码学擦除治本。
+从进程级飞地（SGX）到机密虚拟机（SEV-SNP / TDX / CCA）再到机密 GPU，硬件隔离不断适配云原生与大模型推理；但 TEE 不消除内部代码漏洞，仍受缺页受控信道与断电拒服制约。
+
+## 物理功耗侧信道与硅片内生安全原语
+<!-- 大纲 物理原语与存储数据残留 -->
+
+![](fig/power_puf_trng.svg){width=54%}
+
+差分功耗分析（DPA）按猜测子密钥分组求电流均值差剥离密钥；SRAM PUF 借工艺失配与公开辅助数据实现断电零密钥存盘，硬件 TRNG 经健康自检持续播种 CSPRNG。
 
 ## 模糊提取器纠错还原芯片根密钥算法实现
 
+::: {.并排 left=58%}
 ```python
 def puf_fuzzy_reconstruct(noisy_bits: list[int], helper_bits: list[int], rep: int = 7) -> bytes:
     """结合公开纠错辅助数据消除 SRAM PUF 上电热噪声漂移，无持久化存盘还原芯片根密钥。"""
@@ -108,4 +124,36 @@ def puf_fuzzy_reconstruct(noisy_bits: list[int], helper_bits: list[int], rep: in
     return hashlib.sha256(packed).digest()
 ```
 
-上电采样带环境漂移的物理响应并与外部公开辅助数据异或，经分组纠错剥离位翻转噪声后哈希导出确定性根密钥，断电后硅片内部不留任何静态密钥痕迹。
+- 单比特翻转率 4% 下直接取 128 位仅 0.54% 成功，7 重重复码即可跃升至 98.99%
+- 级联 BCH 码可将重构失效率压至 $10^{-9}$ 以下，断电后硅片零静态密钥残留
+:::
+
+## DRAM 冷启动电荷残留与闪存密码学擦除
+
+![](fig/remanence_crypto_erase.svg){width=54%}
+
+DRAM 低温断电电荷可维持数分钟引发冷启动密钥窃取，需靠片上硬件全内存加密治本；NAND 闪存因 FTL 异地更新令单文件覆写留明文旧页，须靠自加密盘销毁 32 B 主钥实现毫秒级密码学擦除。
+
+## 闪存转换层异地更新残留与密码学擦除模拟
+
+::: {.并排 left=58%}
+```python
+class SimpleFTLDrive:
+    """模拟闪存转换层异地更新物理页残留与销毁主加密密钥的密码学擦除。"""
+
+    def __init__(self, encrypted: bool = False, mek: bytes = b"") -> None:
+        self.encrypted = encrypted
+        self.mek: bytes | None = mek if encrypted else None
+        self.phys_pages: list[tuple[int, bytes]] = []
+        self.l2p: dict[int, int] = {}
+
+    def write_lba(self, lba: int, data: bytes) -> None:
+        pid = len(self.phys_pages)
+        stored = _xor_keystream(self.mek, pid, data) if self.encrypted and self.mek else data
+        self.l2p[lba] = pid
+        self.phys_pages.append((pid, stored))
+```
+
+- 逻辑覆写全零只分配新物理页并更新映射表，未加密旧明文页滞留待回收块
+- 自加密盘写入即加密，销毁主加密密钥即可令全盘与超额配置区残留同步作废
+:::

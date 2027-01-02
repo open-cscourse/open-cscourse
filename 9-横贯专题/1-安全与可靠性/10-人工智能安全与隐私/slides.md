@@ -1,21 +1,15 @@
 # 人工智能安全与隐私
 
-## 本节逻辑脉络与核心问题
+## 对抗样本的高维几何与维度放大
+<!-- 大纲 对抗样本、投毒与越狱 -->
 
-<!-- 大纲 大模型安全与越狱攻击 -->
+![](fig/adv_geometry.svg){width=54%}
 
-![](fig/roadmap.svg){width=74%}
+高维线性内积中随机符号微扰正负抵消仅按 $\sqrt{d}$ 波动，而沿梯度符号对齐的 FGSM 与 PGD 微扰在全维度同向累加按 $d$ 放大，极小无穷范数改动即可跨越决策边界。
 
-汇合第 8 章大模型系统与第 9.1 节安全基石，本节依次剖析模型固有脆弱机理、模型外确定性防护围栏与可证明数据隐私机制。
+## 高维线性分类器梯度对齐翻转实现
 
-## 高维内积对抗微扰放大与表层对齐越狱绕过
-
-![](fig/adv_jailbreak.svg){width=70%}
-
-梯度符号对齐微扰在四千维内积中相干累加翻转预测；后训练对齐仅构筑表层概率拒答面，易被离散梯度后缀与编码诱导穿透。
-
-## 高维线性分类器梯度对齐翻转对比随机微扰
-
+::: {.并排 left=58%}
 ```python
     z_clean = sum(w * x for w, x in zip(weights, x_clean)) + bias
     # 针对正类标签 +1，沿损失下降反方向（即令分类得分极小化）构造 L_inf 扰动
@@ -27,19 +21,40 @@
     z_rand = sum(w * (x + d) for w, x, d in zip(weights, x_clean, delta_rand)) + bias
 ```
 
-在 $d = 4096, |w_j| = 0.05, \epsilon = 0.03$ 下，随机微扰正负抵消仅波动 $\pm 0.10$，而 FGSM 同向累加偏移 $-6.144$ 直接翻转类别。
+在 $d = 4096$、$|w_j| = 0.05$、$\epsilon = 0.03$ 下，随机噪声仅造成约 0.10 波动，FGSM 同向累加产生 $-6.144$ 偏移直接将预测翻转为高置信误判。
+:::
 
-## 单一词元流间接提示注入与模型外纵深防御
+## 供应链数据投毒与休眠后门触发器
 
-<!-- 大纲 大模型应用防护与红队测试 -->
+![](fig/poison_backdoor.svg){width=54%}
 
-![](fig/prompt_injection_defense.svg){width=71%}
+仅向公开抓取语料或微调集注入 0.01% 至 0.1% 带生僻触发词的脏样本，即可在常规基准与安全抽检零暴露的前提下于生产环境定向激活木马行为。
 
-系统指令与外部不可信检索文本混同单一词元序列且无硬件 `NX` 位；须靠双模型控制数据隔离与模型外能力凭证网关强制仲裁。
+## 表层对齐越狱绕过与间接提示注入
+<!-- 大纲 提示注入与确定性纵深防御 -->
 
-## 模型外确定性能力凭证与人工审批工具网关
+![](fig/jailbreak_prompt_inj.svg){width=54%}
 
+后训练对齐仅构筑表层拒答面，易被 GCG 离散后缀与分布外编码穿透；系统指令与外部检索数据混处无硬件 NX 隔离的单一词元流，使无辜用户智能体沦为困惑的代理人。
+
+## 模型外纵深防御与双模型隔离架构
+
+![](fig/prompt_defense_camel.svg){width=54%}
+
+概率模型自身不能充当安全边界，须以双模型隔离（CaMeL）物理分离特权规划器与零工具权限受限阅读器，再经模型外确定性网关、沙箱与严格 CSP 阻断越权与外链泄密。
+
+## 确定性能力凭证与人工审批工具网关
+
+::: {.并排 left=58%}
 ```python
+def enforce_agent_tool_call(
+    secret_key: bytes,
+    cap: ToolCapability,
+    tool_name: str,
+    target_url: str | None = None,
+    human_approved: bool = False,
+) -> str:
+    """在模型外部执行确定性工具调用仲裁，阻断间接提示注入诱导的越权调用与数据外传。"""
     expected = _cap_digest(
         secret_key, cap.session_id, cap.allowed_tools, cap.allowed_domains, cap.high_risk_tools
     )
@@ -56,25 +71,76 @@
     return "ALLOWED"
 ```
 
-外部参考监视器核验 HMAC 最小权限令牌、白名单域名与人工确认信号，纵使大模型输出被注入劫持亦可在边界确定性阻断。
+外部参考监视器按常数时间核验 HMAC 能力令牌、工具集与出站域名白名单，对转账与删库等不可逆动作强制施加带外人工审批（HITL）。
+:::
 
-## 成员推理损失分离、数据提取与明文梯度反演
+## 自动化对抗红队评测与权重供应链安全
 
-<!-- 大纲 联邦学习与模型隐私攻击 -->
+| 安全环节 | 核心威胁与盲区 | 工程度量与根治规范 |
+|---|---|---|
+| 自动化对抗红队 | 静态敏感词库与手工题库迅速过拟合失效 | 攻击模型自动变异试探 + 独立裁判打分，兼顾攻击成功率（ASR）与良性过度拒答率帕累托前沿 |
+| 权重反序列化 | Python `pickle` 经 `__reduce__` 在加载瞬间执行任意命令 | 弃用可执行字节码（历史文件强制 `weights_only=True`），迁移零代码 `safetensors` 与 `mmap` |
+| 权重发布溯源 | 镜像篡改或第三方托管平台静默替换后门权重 | 加载前强制核验 SHA-256 哈希摘要与透明日志数字签名（Sigstore） |
 
-![](fig/privacy_attacks.svg){width=71%}
+安全防线既要覆盖在线推理交互，也要把住上线前对抗压测与权重装载的供应链入口。
 
-训练成员低损失分布支撑成员推理，前缀采样结合困惑度比值可逐字提取背诵语料；好奇服务器匹配明文梯度即可反演重构本地样本。
+## 成员推理攻击与黑盒训练数据提取
+<!-- 大纲 训练数据隐私攻击与差分隐私 -->
 
-## 联邦成对掩码安全聚合与差分隐私训练闭环
+![](fig/privacy_mia_extract.svg){width=54%}
 
-![](fig/secagg_dpsgd.svg){width=70%}
+模型对重复与长尾语料的逐字记忆造成成员低损失分离（支撑 MIA 与 LiRA），配合前缀采样与困惑度比值可逐字提取隐私；协作训练中明文梯度更可直接优化反演原始样本。
 
-成对随机掩码确保单客户端上传向量不可区分且模运算求和精确相消；DP-SGD 借逐样本梯度裁剪与校准高斯噪声框定累积隐私预算。
+## 差分隐私理论与 DP-SGD 训练闭环
 
-## 成对随机掩码求和相消与逐样本梯度裁剪实现
+![](fig/dpsgd_pipeline.svg){width=54%}
 
-::: {.并排 left=50%}
+差分隐私限定增删单条记录对输出分布的影响不超过 $e^\epsilon$ 倍加 $\delta$；DP-SGD 借逐样本梯度二范数裁剪、校准高斯噪声与 RDP 矩会计给出可证明预算上界，并具后处理不变性。
+
+## 逐样本梯度裁剪与 DP-SGD 更新实现
+
+::: {.并排 left=58%}
+```python
+def clip_per_sample_grad(grad: list[float], clip_norm: float) -> list[float]:
+    """对单条样本梯度向量执行 L2 范数裁剪，确保单样本最大敏感度严格有界。"""
+    norm = _l2_norm(grad)
+    scale = max(1.0, norm / clip_norm)
+    return [v / scale for v in grad]
+
+
+def dp_sgd_step(
+    per_sample_grads: list[list[float]],
+    clip_norm: float,
+    noise_multiplier: float,
+    rng: random.Random,
+) -> list[float]:
+    """执行一步标准 DP-SGD 更新计算，依次完成逐样本裁剪、求和加校准高斯噪声与批平均。"""
+    if not per_sample_grads or clip_norm <= 0.0 or noise_multiplier < 0.0:
+        raise ValueError("梯度批次非空且裁剪阈值须为正数")
+    batch_size = len(per_sample_grads)
+    dim = len(per_sample_grads[0])
+    clipped_sum = [0.0] * dim
+    for g in per_sample_grads:
+        cg = clip_per_sample_grad(g, clip_norm)
+        for d in range(dim):
+            clipped_sum[d] += cg[d]
+    noise_std = noise_multiplier * clip_norm
+    return [(clipped_sum[d] + rng.gauss(0.0, noise_std)) / batch_size for d in range(dim)]
+```
+
+严禁先求批均值再整体裁剪（单条异常样本会使敏感度随批大小失控）；工程上常用公开预训练叠加私有 LoRA 与幽灵裁剪兼顾精度和显存。
+:::
+
+## 联邦安全聚合与隐私保护学习权衡
+<!-- 大纲 联邦安全聚合与密码学隐私计算 -->
+
+![](fig/crypto_ppml_tradeoff.svg){width=54%}
+
+SecAgg 以成对伪随机掩码一加一减隐藏单端梯度并在模求和时精确抵消；MPC、FHE 与机密 GPU TEE 在通信轮次、算力倍率与硬件信任根之间呈现鲜明工程权衡。
+
+## 成对随机掩码模求和抵消与全节收束
+
+::: {.并排 left=58%}
 ```python
     for i in range(n):
         yi = [v % MOD32 for v in client_vectors[i]]
@@ -86,26 +152,10 @@
             sign = 1 if i < j else -1
             yi = [(yi[d] + sign * rij[d]) % MOD32 for d in range(dim)]
         masked_uploads.append(yi)
+
+    agg_masked = [sum(masked_uploads[i][d] for i in range(n)) % MOD32 for d in range(dim)]
+    agg_plain = [sum(client_vectors[i][d] for i in range(n)) % MOD32 for d in range(dim)]
 ```
 
-```python
-def clip_per_sample_grad(grad: list[float], clip_norm: float) -> list[float]:
-    """对单条样本梯度向量执行 L2 范数裁剪，确保单样本最大敏感度严格有界。"""
-    norm = _l2_norm(grad)
-    scale = max(1.0, norm / clip_norm)
-    return [v / scale for v in grad]
-```
+安全聚合封堵传输期单端梯度反演，叠加差分隐私保护最终发布权重；全节安全原则归结为最小可信计算基、控制数据分离与可证明数学边界。
 :::
-
-左栏一加一减派生伪随机掩码使全组模 $2^{32}$ 求和零误差抵消；右栏在加总前逐样本裁剪二范数，防止单条异常样本挟持整批梯度。
-
-## 人工智能安全威胁与可证明隐私防御体系总览
-
-| 安全与隐私维度 | 底层脆弱根源 | 核心攻击手段 | 系统工程与数学根治防线 |
-|---|---|---|---|
-| 连续特征与表层对齐 | 高维内积累加放大、拒答仅覆盖表层分布 | FGSM 与 PGD 微扰、GCG 越狱后缀、微调剥离 | 对抗训练、自动化对抗红队（兼顾 ASR 与拒答率） |
-| 跨通道指令与供应链 | 指令与外部数据同处单一词元流、`pickle` 字节码 | 间接提示注入窃密、休眠后门投毒、反序列化命令 | 双模型控制数据隔离、外部能力凭证沙箱、`safetensors` |
-| 训练过程单端梯度 | 明文偏导编码原始激活特征与输入残差 | 分布式与联邦训练梯度反演重构（DLG） | 成对共享种子伪随机掩码安全聚合（SecAgg）、GPU TEE |
-| 发布模型个体记忆 | 超大容量参数过拟合长尾与重复训练语料 | 成员推理攻击（MIA、LiRA）、前缀数据提取 | 预训练去重脱敏、逐样本裁剪 DP-SGD 与 RDP 隐私会计 |
-
-至此第 9.1 节十个小节完整收束，所有安全与隐私工程均归结为收缩可信计算基、隔离控制与数据通道以及构筑可证明数学边界。
