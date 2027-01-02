@@ -39,6 +39,8 @@ jobs:
       build_date: ${{ steps.list.outputs.build_date }}
     steps:
       - uses: actions/checkout@v4
+      - name: 校验矢量图零文字出框
+        run: python3 scripts/check_svg_boxes.py
       - id: list
         env:
           INPUT_VERSION: ${{ inputs.version }}

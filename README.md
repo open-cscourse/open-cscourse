@@ -2,7 +2,11 @@
 
 OPEN CSCOURSE 是围绕计算机系统导论（ICS）与智能计算系统的开源知识库。我们从 25 门公开课程与教程中整理出全部知识点，取它们的并集，按知识本身的门类组织，力求像百科全书一样完整，既可自学，也可用于教学。
 
-全书分 3 篇、9 章、30 节、170 个小节，正文与 PPT 正在编写。
+全书分 3 篇、9 章、30 节、170 个小节，现已提供四套平行产物：
+- **简明版教材（`book-brief.pdf`）与按章简明课件（`slides-brief/`）**：约 170 页的可通读精华版，在一本书的篇幅内系统阐释从数字逻辑到大模型训推系统的全栈心智模型，推荐大多数读者与导论课作为首选入口。
+- **全书详版教材（`book.pdf`）与 30 套按节投影课件（`slides/`）**：覆盖全部 170 个小节的完整原理推导、单焦点矢量示意图与可运行 Python/C 代码示例。
+- **独立旗舰实验包（`labs/`）**：配套 6 套独立实验指南、实验讲解幻灯片与自动化测试套件（涵盖 RISC-V 流水线、缓存层次、迷你 Shell 与虚拟内存、微张量自动微分与检查点、分页 KV Cache 与连续批处理调度，以及 FlagPrism 加速卡核函数剖析）。
+- **高校课程采纳指南**：参见 [COURSES.md](COURSES.md)，提供 4 套 32–64 学时模块化大学课程大纲（AI 时代计算机系统导论、ICS/体系结构、操作系统与分布式系统、MLSys 智能计算软硬件栈），可直接裁剪落地。
 
 ## 目录
 
@@ -243,7 +247,7 @@ OPEN CSCOURSE 是围绕计算机系统导论（ICS）与智能计算系统的开
 
 每个小节目录下的 `content.md` 是正文、`slides.md` 是幻灯片、`code/` 是可运行的代码、`fig/` 是图的源码。正文和幻灯片用的是 pandoc 的扩展语法，GitHub 和多数编辑器的 markdown 预览不认得它，会把 `::: {.并排 left=52%}` 这样的分栏标记和图片后面的 `{width=100%}` 原样显示出来，这是正常的，编译出来不会有这些字样。
 
-要看排好版的成品，有两个办法。在本机可以运行 `scripts/build_book.sh` 构建全书、`scripts/build_slides.sh <章号>.<节号>` 构建一节的幻灯片、`scripts/build_brief.sh book` 构建简明版，需要 pandoc 与 typst。不想装这些工具的话，每次推送都会在 GitHub Actions 上跑一遍构建，从最新一次运行的 Artifacts 里可以直接下载 PDF。
+要看排好版的成品，有两个办法。在本机可以运行 `scripts/build_brief.sh book` 构建简明版、`scripts/build_brief.sh slides <章号>` 构建简明版课件、`scripts/build_slides.sh <章号>.<节号>` 构建详版单节幻灯片、`scripts/build_labs.sh` 构建全部独立实验包，或运行 `scripts/build_book.sh` 构建全书详版（需要 `pandoc 3.14` 与 `typst 0.15.1`）；推送前也可运行 `python3 scripts/check_svg_boxes.py` 校验所有矢量图零文字出框。不想装这些工具的话，每次推送都会在 GitHub Actions 上跑一遍自动检查与完整构建，从最新一次运行的 `open-cscourse` Artifact 里可以直接下载全部 PDF。
 
 ## 许可证
 
